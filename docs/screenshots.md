@@ -67,7 +67,7 @@ Tapping a part in the list turns the preview to its side and zooms to it: here C
 
 ![Turning over](screenshots/6-sizes-and-turnover/06b-turning-over.webp)
 
-At the last back-side part, or here when asked to "do the front first", the board turns over in panel 2, left and right swapping as on a real board.
+When the build reaches the other side (or on "do the front first", or the turn-over button), the board turns over in panel 2 about its own axis. Left and right swap as on a real board. Frames from a recording: the back, halfway, edge-on, the front.
 
 ![The front](screenshots/6-sizes-and-turnover/06c-build-front.webp)
 
