@@ -162,7 +162,7 @@ export async function handleUtterance(text, heardMeta = null) {
   if (!utterance) return setV({ busy: null, heard: '', heardMeta: null, say: 'Didn’t catch that.' })
   setV({ heard: utterance, heardMeta, error: null })
   if (!p?.board) return reply('Open a project first.')
-  const cmd = parseCommand(utterance, p.board, p.plan)
+  const cmd = parseCommand(utterance, p.board, p.plan, p.current)
   if (cmd.type !== 'unknown') return reply(execute(cmd))
 
   // Not a simple command: ask the language model to map it to an action or answer it.

@@ -92,7 +92,7 @@ for (const item of manifest.photos) {
     } else if (!dryRun) {
       throw new Error('photo file not found')
     }
-    const { text, ms, cost } = dryRun ? { text: Verify.simulate(ctx), ms: 0, cost: 0 } : await callVision(Vision.buildMessages(ctx, dataUrl))
+    const { text, ms, cost } = dryRun ? { text: Verify.simulate(ctx), ms: 0, cost: 0 } : await callVision(Verify.buildMessages(ctx, dataUrl))
     const parsed = extractJson(text)
     if (!parsed.ok) throw new Error(`unreadable output: ${text.slice(0, 120)}`)
     const { data, issues } = Verify.validate(parsed.value, ctx)

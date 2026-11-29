@@ -59,6 +59,7 @@ export function Setup({ navigate }) {
   const [notes, setNotes] = useState([])
   const [busy, setBusy] = useState(null)
   const [previewSide, setPreviewSide] = useState('top')
+  const [picked, setPicked] = useState(null) // { ref, at }: a part picked in the order list
 
   if (!p) return null
   const s = p.settings
@@ -88,6 +89,13 @@ export function Setup({ navigate }) {
     }
   }
 
+  // Pick a part in the list: the preview turns to its side and zooms to it.
+  const pick = (ref) => {
+    setPreviewSide(p.board?.parts[ref]?.loc?.side === 'bottom' ? 'bottom' : 'top')
+    setPicked({ ref, at: Date.now() })
+  }
+  // Parts whose package the app can't size from its name, and that have no real pads.
+  const unknown = Object.values(p.board?.parts ?? {}).filter((x) => !x.pads?.length && (x.size?.code === 'Custom' || x.size?.family === 'generic'))
   const fileLabel = { gerber: p.files.gerbers.length ? `${p.files.gerbers.length} layers` : null, bom: p.files.bom?.name, cpl: p.files.cpl?.name }
   const hasBack = Boolean(p.render?.svgBottom) || Object.values(p.board?.parts ?? {}).some((x) => x.loc?.side === 'bottom')
   const ready = Boolean(p.board && p.plan)
@@ -121,22 +129,23 @@ export function Setup({ navigate }) {
               {FILE_ROWS.map((r) => (
                 <FileRow key={r.key} row={r} file={fileLabel[r.key]} error={errors[r.key]} busy={busy === r.key} onFiles={(l) => onFiles(r.key, l)} />
               ))}
-              {p.files.netlist && (
-                <div className="row has-icon">
-                  <span className="row-icon">
-                    <Icon name="net" />
-                  </span>
-                  <span className="row-main">
-                    <span className="row-title">Netlist</span>
-                    <span className="row-sub">{p.files.netlist.name} · real pad positions</span>
-                  </span>
-                  <span className="row-trail">
-                    <Icon name="check" className="ico ok-mark" />
-                  </span>
-                </div>
-              )}
+              <FileRow
+                row={{
+                  key: 'netlist',
+                  label: 'Netlist (IPC-D-356)',
+                  icon: 'net',
+                  hint: unknown.length ? `Recommended: gives the real pads of ${unknown.slice(0, 4).map((x) => x.ref).join(', ')}${unknown.length > 4 ? ` and ${unknown.length - 4} more` : ''}` : 'Optional: exact pads and pin 1 for every part',
+                }}
+                file={p.files.netlist ? `${p.files.netlist.name} · real pads and pin numbers` : null}
+                error={errors.netlist}
+                busy={busy === 'netlist'}
+                onFiles={(l) => onFiles('netlist', l)}
+              />
             </div>
-            <p className="section-foot">Drop the fab zip from any EDA tool (KiCad, Altium, Allegro, Eagle). Layers are recognised from their contents, and a CPL, BOM or netlist inside the zip is picked up too.</p>
+            <p className="section-foot">
+              Drop the fab zip from any EDA tool (KiCad, Altium, Allegro, Eagle). Layers are recognised from their contents, and a CPL, BOM or netlist inside the zip is picked up too. Pads come from the paste layer; the netlist adds pin numbers, so pin 1 and cathodes are exact.
+              {!p.files.netlist && ' Export it from KiCad (File → Fabrication Outputs → IPC-D-356), Altium (Fabrication Outputs → Test Point Report, IPC-D-356A) or Allegro (File → Export → IPC 356).'}
+            </p>
           </section>
 
           {(p.render || p.board) && (
@@ -153,7 +162,7 @@ export function Setup({ navigate }) {
               {p.render && (
                 <div className="preview">
                   <Suspense fallback={<div className="empty-cam"><div className="spinner" /></div>}>
-                    <BoardView3D project={{ ...p, current: null }} side={previewSide} compact onFlip={null} />
+                    <BoardView3D project={{ ...p, current: null }} side={previewSide} highlightRef={picked?.ref ?? null} focusRef={picked} compact onFlip={null} />
                   </Suspense>
                 </div>
               )}
@@ -237,7 +246,7 @@ export function Setup({ navigate }) {
         </div>
 
         <div className="col">
-          <OrderSection p={p} />
+          <OrderSection p={p} picked={picked?.ref ?? null} onPick={pick} />
         </div>
       </main>
     </div>
@@ -318,7 +327,7 @@ function PhonePair() {
   )
 }
 
-function OrderSection({ p }) {
+function OrderSection({ p, picked, onPick }) {
   const ai = useAiTask(OrderPlan.TASK)
   if (!p.plan) {
     return (
@@ -359,7 +368,7 @@ function OrderSection({ p }) {
         </button>
       </div>
       <p className="section-foot" style={{ marginTop: -2 }}>
-        Drag parts, or whole categories by their name.
+        Tap a part to see it on the board. Drag parts, or whole categories by their name.
       </p>
       {ai.status === 'error' && <div className="err-text" style={{ padding: '0 16px' }}>Suggestion failed: {ai.error}</div>}
       {ai.status === 'done' && (
@@ -398,7 +407,7 @@ function OrderSection({ p }) {
           </div>
         </div>
       )}
-      <BomList plan={p.plan} board={p.board} status={p.status} onChange={(plan) => dispatch({ type: 'set-plan', plan })} />
+      <BomList plan={p.plan} board={p.board} status={p.status} current={picked} onPick={onPick} onSwapSides={() => dispatch({ type: 'swap-sides' })} onChange={(plan) => dispatch({ type: 'set-plan', plan })} />
     </section>
   )
 }

@@ -1,10 +1,10 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { VRMLLoader } from 'three/examples/jsm/loaders/VRMLLoader.js'
-import { packageGeometry, packageExtent, toBoard } from '../lib/bom/packages.js'
+import { packageGeometry, packageExtent, toBoard, markerOutside } from '../lib/bom/packages.js'
 import { STATUS } from '../state/projects.js'
 import { Icon } from './ui.jsx'
 
@@ -14,7 +14,26 @@ import { Icon } from './ui.jsx'
 // Board coordinates: mm, X right, Y up, Z out of the top surface.
 
 const T = 1.6 // board thickness, mm
-const HOVER = 2.2
+const TILT = 0.2 // camera tilt from straight down (rad): enough to read heights, little parallax
+
+/** How high the current part hovers: clear of its pads, in proportion to its size. */
+const hoverFor = (ex, g) => Math.min(3.2, Math.max(1.0, Math.hypot(ex.w, ex.h) * 0.35 + g.height))
+
+/**
+ * Amber marker on the board, just outside the footprint, where the part's mark must go:
+ * a dot at the pin-1 corner, or a bar at the banded end (cathode, + or −). It sits outside
+ * the part so it stays visible while the part hovers above its pads.
+ */
+function targetMark(g, ex) {
+  const m = markerOutside(g, ex)
+  if (!m) return null
+  const mat = new THREE.MeshBasicMaterial({ color: '#ffb000', transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide })
+  const mesh = new THREE.Mesh(m.shape === 'dot' ? new THREE.CircleGeometry(m.r, 32) : new THREE.PlaneGeometry(m.w, m.h), mat)
+  mesh.position.set(m.x, m.y, 0.04)
+  mesh.renderOrder = 3
+  mesh.visible = false
+  return mesh
+}
 
 const MAT = {
   metal: () => new THREE.MeshStandardMaterial({ color: '#dfe3e8', metalness: 0.95, roughness: 0.28 }),
@@ -312,12 +331,13 @@ function disposeTree(obj) {
 
 const easeOutBack = (x) => 1 + 2.2 * (x - 1) ** 3 + 1.2 * (x - 1) ** 2
 
-export default function BoardView3D({ project, side = 'top', highlightRef = null, activeRef = null, calibrateRef = null, reviewItems = null, viewCmd = null, onPick, onFlip, compact = false }) {
+export default function BoardView3D({ project, side = 'top', highlightRef = null, activeRef = null, calibrateRef = null, reviewItems = null, viewCmd = null, focusRef = null, onPick, onFlip, onRotate = null, onHeading = null, compact = false }) {
   const mountRef = useRef(null)
   const labelsRef = useRef(null)
   const eng = useRef(null)
   const props = useRef({})
-  props.current = { project, side, highlightRef, activeRef, calibrateRef, reviewItems, onPick }
+  const [follow, setFollow] = useState(!compact)
+  props.current = { project, side, highlightRef, activeRef, calibrateRef, reviewItems, onPick, onHeading, follow, compact }
 
   const { board, render } = project
   const vb = render.viewBox
@@ -338,14 +358,19 @@ export default function BoardView3D({ project, side = 'top', highlightRef = null
     const scene = new THREE.Scene()
     const pmrem = new THREE.PMREMGenerator(renderer)
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
-    scene.add(new THREE.HemisphereLight('#ffffff', '#30343a', 0.3))
-    const key = new THREE.DirectionalLight('#ffffff', 1.25)
+    // Lighting tuned for reading parts against the board: a key light from the upper left for
+    // shape and shadows, little fill, so the soldermask stays deep green and parts stand out.
+    scene.add(new THREE.HemisphereLight('#ffffff', '#30343a', 0.22))
+    const key = new THREE.DirectionalLight('#ffffff', 1.05)
     key.castShadow = true
     key.shadow.mapSize.set(2048, 2048)
     key.shadow.bias = -0.0004
     scene.add(key, key.target)
     const under = new THREE.DirectionalLight('#ffffff', 0.9)
     scene.add(under, under.target)
+    // A soft spotlight that follows the current part, so it stands out from the board.
+    const spot = new THREE.SpotLight('#ffffff', 0, 0, 0.3, 0.7, 0)
+    scene.add(spot, spot.target)
 
     const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 5000)
     camera.up.set(0, 0, 1)
@@ -357,7 +382,7 @@ export default function BoardView3D({ project, side = 'top', highlightRef = null
     controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE }
     controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE }
 
-    const e = { renderer, scene, camera, controls, key, under, parts: new Map(), hits: [], boardGroup: null, anim: null, clock: new THREE.Clock(), fit: 50, center: new THREE.Vector3(), prevStatus: {}, labels: new Map() }
+    const e = { renderer, scene, camera, controls, key, under, spot, parts: new Map(), hits: [], boardGroup: null, pivot: null, anim: null, flipAnim: null, clock: new THREE.Clock(), fit: 50, center: new THREE.Vector3(), viewDir: new THREE.Vector3(0, -Math.sin(TILT), Math.cos(TILT)), prevStatus: {}, labels: new Map() }
     eng.current = e
 
     const resize = () => {
@@ -368,7 +393,10 @@ export default function BoardView3D({ project, side = 'top', highlightRef = null
       renderer.domElement.style.height = '100%'
       camera.aspect = r.width / r.height
       camera.updateProjectionMatrix()
-      if (e.size && !e.userMoved) frame(e, e.side ?? 'top', props.current.project.settings.viewRotation ?? 0, false)
+      if (!e.size || e.userMoved) return
+      const cur = props.current.project.current
+      if (props.current.follow && cur && e.parts.has(cur)) focusPart(e, cur, { follow: true, animate: false })
+      else frame(e, e.side ?? 'top', props.current.project.settings.viewRotation ?? 0, false)
     }
     controls.addEventListener('start', () => (e.userMoved = true))
     const ro = new ResizeObserver(resize)
@@ -393,7 +421,7 @@ export default function BoardView3D({ project, side = 'top', highlightRef = null
     }
     const onDbl = (ev) => {
       const ref = pickAt(ev)
-      if (ref) focusPart(e, ref)
+      if (ref) focusPart(e, ref, { close: true })
     }
     renderer.domElement.addEventListener('pointerdown', onDown)
     renderer.domElement.addEventListener('pointerup', onUp)
@@ -428,13 +456,18 @@ export default function BoardView3D({ project, side = 'top', highlightRef = null
     const e = eng.current
     if (!e) return
     let cancelled = false
-    if (e.boardGroup) {
-      e.scene.remove(e.boardGroup)
-      disposeTree(e.boardGroup)
+    if (e.pivot) {
+      e.scene.remove(e.pivot)
+      disposeTree(e.pivot)
     }
+    // The board turns over about its own Y axis (left and right swap, like turning a real
+    // board over), so the pivot sits at the board's centre.
     const group = new THREE.Group()
+    const pivot = new THREE.Group()
+    pivot.add(group)
     e.boardGroup = group
-    e.scene.add(group)
+    e.pivot = pivot
+    e.scene.add(pivot)
     e.parts.clear()
     e.hits = []
 
@@ -443,8 +476,12 @@ export default function BoardView3D({ project, side = 'top', highlightRef = null
     const cy = -(vy + vh / 2)
     e.center.set(cx, cy, 0)
     e.size = { w: vw, h: vh }
+    pivot.position.set(cx, cy, 0)
+    group.position.set(-cx, -cy, 0)
+    pivot.rotation.y = props.current.side === 'bottom' ? Math.PI : 0
+    e.flipAnim = null
     const edge = new THREE.MeshStandardMaterial({ color: '#36412f', roughness: 0.8 })
-    const top = new THREE.MeshStandardMaterial({ color: '#0d3a2b', roughness: 0.62, metalness: 0, envMapIntensity: 0.35, alphaTest: 0.5, transparent: true })
+    const top = new THREE.MeshStandardMaterial({ color: '#0d3a2b', roughness: 0.62, metalness: 0, envMapIntensity: 0.22, alphaTest: 0.5, transparent: true })
     const bottom = top.clone()
     const slab = new THREE.Mesh(new THREE.BoxGeometry(vw, vh, T), [edge, edge, edge, edge, top, bottom])
     slab.position.set(cx, cy, 0)
@@ -457,8 +494,9 @@ export default function BoardView3D({ project, side = 'top', highlightRef = null
         if (cancelled) return
         top.map = tTop
         bottom.map = tBot
-        top.color.set('#ffffff')
-        bottom.color.set('#ffffff')
+        // Slightly darker than the raw render: a deep green board makes pads and parts stand out.
+        top.color.set('#bfc8c3')
+        bottom.color.set('#bfc8c3')
         top.needsUpdate = bottom.needsUpdate = true
       } catch {
         // keep the plain soldermask colour
@@ -480,13 +518,15 @@ export default function BoardView3D({ project, side = 'top', highlightRef = null
       const ring = new THREE.Mesh(frameGeometry(ex.w, ex.h, Math.max(vw, vh)), ringMat)
       ring.position.set(ex.cx, ex.cy, 0.04)
       place.add(ring)
-      const hit = new THREE.Mesh(new THREE.BoxGeometry(ex.w + 0.6, ex.h + 0.6, Math.max(g.height, 0.6) + HOVER), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }))
-      hit.position.set(ex.cx, ex.cy, (Math.max(g.height, 0.6) + HOVER) / 2)
+      const hit = new THREE.Mesh(new THREE.BoxGeometry(ex.w + 0.6, ex.h + 0.6, Math.max(g.height, 0.6) + hoverFor(ex, g)), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }))
+      hit.position.set(ex.cx, ex.cy, (Math.max(g.height, 0.6) + hoverFor(ex, g)) / 2)
       hit.userData.ref = p.ref
       place.add(hit)
       e.hits.push(hit)
+      const target = targetMark(g, ex)
+      if (target) place.add(target)
       group.add(place)
-      const entry = { place, model, ring, ringMat, markMats, g, ex, r, side: p.loc.side, landing: null }
+      const entry = { place, model, ring, ringMat, markMats, target, g, ex, r, loc: p.loc, side: p.loc.side, hover: hoverFor(ex, g), landing: null }
       e.parts.set(p.ref, entry)
       // Swap in the KiCad library model when there is one; keep the built model otherwise.
       kicadModel(p.footprint)?.then((scene) => {
@@ -516,7 +556,11 @@ export default function BoardView3D({ project, side = 'top', highlightRef = null
     e.controls.minDistance = 3
     e.controls.maxDistance = e.fit * 4
     e.prevStatus = { ...project.status }
-    frame(e, props.current.side, project.settings.viewRotation ?? 0, false)
+    const cur = props.current.project.current
+    if (props.current.follow && cur && e.parts.has(cur)) {
+      frame(e, props.current.side, project.settings.viewRotation ?? 0, false)
+      focusPart(e, cur, { follow: true, animate: false })
+    } else frame(e, props.current.side, project.settings.viewRotation ?? 0, false)
     return () => {
       cancelled = true
     }
@@ -550,15 +594,44 @@ export default function BoardView3D({ project, side = 'top', highlightRef = null
       pt.ringColor = color
       if (color) pt.ringMat.color.set(color)
       pt.pulse = isCur || ref === highlightRef || ref === calibrateRef || ref === activeRef
-      for (const m of pt.markMats) m.emissive?.set(isCur ? '#ffd60a' : '#000000')
+      for (const m of pt.markMats) m.emissive?.set(isCur ? '#ffb000' : '#000000')
+      if (pt.target) pt.target.visible = isCur
     }
     e.prevStatus = { ...project.status }
   }, [project.status, project.current, project.verifications, highlightRef, activeRef, calibrateRef, reviewItems, boardKey])
 
-  // ---------- side and orientation ----------
+  // ---------- side: turn the board over ----------
   useEffect(() => {
-    if (eng.current) frame(eng.current, side, project.settings.viewRotation ?? 0, true)
-  }, [side, project.settings.viewRotation])
+    const e = eng.current
+    if (!e) return
+    setFlip(e, side, true)
+    if (!props.current.follow || !project.current) frame(e, side, project.settings.viewRotation ?? 0, true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [side])
+
+  // ---------- view rotation (the board turned to match the bench) ----------
+  useEffect(() => {
+    const e = eng.current
+    if (!e) return
+    frame(e, e.side ?? side, project.settings.viewRotation ?? 0, true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.settings.viewRotation])
+
+  // ---------- follow the current part ----------
+  useEffect(() => {
+    const e = eng.current
+    if (!e || !follow || !project.current) return
+    focusPart(e, project.current, { follow: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.current, follow, side, project.settings.viewRotation, boardKey])
+
+  // ---------- focus a part picked elsewhere (setup list) ----------
+  useEffect(() => {
+    const e = eng.current
+    if (!e || !focusRef?.ref) return
+    focusPart(e, focusRef.ref, { follow: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusRef])
 
   // ---------- view commands (buttons, voice) ----------
   useEffect(() => {
@@ -566,8 +639,8 @@ export default function BoardView3D({ project, side = 'top', highlightRef = null
     if (!e || !viewCmd) return
     if (viewCmd.type === 'zoom-in') dolly(e, 0.6)
     if (viewCmd.type === 'zoom-out') dolly(e, 1.6)
-    if (viewCmd.type === 'fit') frame(e, side, project.settings.viewRotation ?? 0, true)
-    if (viewCmd.type === 'focus') focusPart(e, viewCmd.ref ?? project.current)
+    if (viewCmd.type === 'fit') (setFollow(false), frame(e, side, project.settings.viewRotation ?? 0, true))
+    if (viewCmd.type === 'focus') focusPart(e, viewCmd.ref ?? project.current, { close: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewCmd?.nonce])
 
@@ -577,7 +650,11 @@ export default function BoardView3D({ project, side = 'top', highlightRef = null
     if (!e) return
     if (type === 'zoom-in') dolly(e, 0.6)
     if (type === 'zoom-out') dolly(e, 1.6)
-    if (type === 'fit') frame(e, side, project.settings.viewRotation ?? 0, true)
+    if (type === 'fit') (setFollow(false), frame(e, side, project.settings.viewRotation ?? 0, true))
+    if (type === 'follow') {
+      setFollow(!follow)
+      if (!follow && project.current) focusPart(e, project.current, { follow: true })
+    }
   }
 
   return (
@@ -594,13 +671,25 @@ export default function BoardView3D({ project, side = 'top', highlightRef = null
         <button className="btn icon sm" onClick={cmd('fit')} aria-label="Whole board" title="Whole board">
           <Icon name="fit" />
         </button>
+        {!compact && (
+          <button className={`btn icon sm ${follow ? 'on' : ''}`} onClick={cmd('follow')} aria-pressed={follow} aria-label="Follow the current part" title="Follow the current part">
+            <Icon name="focus" />
+          </button>
+        )}
         {!compact && onFlip && (
-          <button className="btn icon sm" onClick={onFlip} aria-label={side === 'top' ? 'Show back' : 'Show front'} title={side === 'top' ? 'Show back' : 'Show front'}>
+          <button className="btn icon sm" onClick={onFlip} aria-label={side === 'top' ? 'Show back' : 'Show front'} title={side === 'top' ? 'Turn the board over to the back' : 'Turn the board over to the front'}>
             <Icon name="flip" />
           </button>
         )}
       </div>
       {!compact && <div className="corner tl side-chip chip">{side === 'top' ? 'Front' : 'Back'}</div>}
+      {!compact && onRotate && (
+        <div className="corner br">
+          <button className="btn icon sm" onClick={onRotate} aria-label="Turn board view" title="Turn the board view 90°">
+            <Icon name="rotate" />
+          </button>
+        </div>
+      )}
     </div>
   )
 }
@@ -611,25 +700,51 @@ function fitDistance(e) {
   return (Math.max(e.size.w / Math.max(0.2, e.camera.aspect), e.size.h) / (2 * tanHalf)) * 1.4
 }
 
-/** Look at the whole board from the given side, turned by the view rotation, slightly tilted. */
+/** Look at the whole board, turned by the view rotation, slightly tilted; turn it over to `side`. */
 function frame(e, side, rotationDeg, animate) {
   e.fit = fitDistance(e)
   e.userMoved = false
-  const tilt = 0.32
   const az = (-rotationDeg * Math.PI) / 180
-  const dir = new THREE.Vector3(0, -Math.sin(tilt), side === 'bottom' ? -Math.cos(tilt) : Math.cos(tilt)).applyAxisAngle(new THREE.Vector3(0, 0, 1), az)
-  const to = e.center.clone().add(dir.multiplyScalar(e.fit))
-  moveCamera(e, to, e.center.clone(), animate)
-  e.side = side
+  e.viewDir.set(0, -Math.sin(TILT), Math.cos(TILT)).applyAxisAngle(new THREE.Vector3(0, 0, 1), az)
+  moveCamera(e, e.center.clone().add(e.viewDir.clone().multiplyScalar(e.fit)), e.center.clone(), animate)
+  setFlip(e, side, animate)
 }
 
-function focusPart(e, ref) {
+/** Turn the board over (about its Y axis) to show `side`. */
+function setFlip(e, side, animate) {
+  e.side = side
+  if (!e.pivot) return
+  const to = side === 'bottom' ? Math.PI : 0
+  if (!animate) {
+    e.pivot.rotation.y = to
+    e.pivot.position.z = 0
+    e.flipAnim = null
+  } else if (Math.abs(e.pivot.rotation.y - to) > 1e-3) {
+    e.flipAnim = { t0: performance.now(), dur: 950, from: e.pivot.rotation.y, to }
+  }
+}
+
+/** Where a part's centre will be once any turn-over has finished (world coordinates). */
+function partCentre(e, pt) {
+  const b = toBoard({ x: pt.ex.cx, y: pt.ex.cy }, pt.loc)
+  return new THREE.Vector3(e.side === 'bottom' ? 2 * e.center.x - b.x : b.x, b.y, 0)
+}
+
+/**
+ * Bring a part into view. Following frames the part with its neighbours (about seven times
+ * its size, at least 14 mm) so a 0402 is as readable as a QFN; `close` zooms in tighter.
+ */
+function focusPart(e, ref, { follow = false, close = false, animate = true } = {}) {
   const pt = e.parts.get(ref)
   if (!pt) return
-  const c = pt.place.localToWorld(new THREE.Vector3(pt.ex.cx, pt.ex.cy, 0))
-  const dist = Math.max(10, pt.r * 9)
-  const dir = e.camera.position.clone().sub(e.controls.target).normalize()
-  moveCamera(e, c.clone().add(dir.multiplyScalar(dist)), c, true)
+  const c = partCentre(e, pt)
+  const size = 2 * pt.r
+  const span = close ? Math.max(6, size * 3) : Math.max(14, size * 7)
+  const tanHalf = Math.tan((e.camera.fov * Math.PI) / 360)
+  const dist = Math.min(e.fit, span / Math.min(1, Math.max(0.2, e.camera.aspect)) / (2 * tanHalf))
+  e.userMoved = false
+  e.following = follow
+  moveCamera(e, c.clone().add(e.viewDir.clone().multiplyScalar(dist)), c, animate)
 }
 
 function dolly(e, factor) {
@@ -650,6 +765,7 @@ function moveCamera(e, pos, target, animate) {
 }
 
 const _v = new THREE.Vector3()
+const _r = new THREE.Vector3()
 function tick(e, props, labelsEl) {
   const now = performance.now()
   const t = e.clock.getElapsedTime()
@@ -659,13 +775,41 @@ function tick(e, props, labelsEl) {
     e.camera.position.lerpVectors(e.anim.fromPos, e.anim.toPos, s)
     e.controls.target.lerpVectors(e.anim.fromT, e.anim.toT, s)
     if (k >= 1) e.anim = null
+  } else if (e.camera.position.distanceToSquared(e.controls.target) > 1e-6) {
+    // Remember the viewing direction (including the user's own rotation) for the next focus.
+    e.viewDir.copy(e.camera.position).sub(e.controls.target).normalize()
+  }
+  if (e.flipAnim && e.pivot) {
+    const k = Math.min(1, (now - e.flipAnim.t0) / e.flipAnim.dur)
+    const s = k < 0.5 ? 4 * k * k * k : 1 - (-2 * k + 2) ** 3 / 2
+    e.pivot.rotation.y = e.flipAnim.from + (e.flipAnim.to - e.flipAnim.from) * s
+    e.pivot.position.z = Math.sin(k * Math.PI) * Math.max(e.size?.w ?? 20, 10) * 0.18 // lift while turning
+    if (k >= 1) (e.flipAnim = null), (e.pivot.position.z = 0)
+  }
+  const curPt = props.project.current ? e.parts.get(props.project.current) : null
+  if (curPt && !props.compact) {
+    curPt.place.localToWorld(_v.set(curPt.ex.cx, curPt.ex.cy, 0))
+    const h = Math.max(40, (e.fit ?? 60) * 0.6)
+    e.spot.position.set(_v.x, _v.y, h)
+    e.spot.target.position.copy(_v).setZ(0)
+    e.spot.angle = Math.min(0.7, Math.atan((curPt.r * 3 + 2.5) / h))
+    e.spot.intensity = 0.3
+  } else e.spot.intensity = 0
+  if (props.onHeading && now - (e.headingAt ?? 0) > 120) {
+    e.headingAt = now
+    _r.setFromMatrixColumn(e.camera.matrixWorld, 0)
+    const hdg = Math.round((Math.atan2(_r.y, _r.x) * 180) / Math.PI)
+    if (hdg !== e.heading) {
+      e.heading = hdg
+      props.onHeading(hdg)
+    }
   }
   for (const [ref, pt] of e.parts) {
     const isCur = ref === props.project.current
-    if (isCur) pt.model.position.z = HOVER + Math.sin(t * 3) * 0.35
+    if (isCur) pt.model.position.z = pt.hover + Math.sin(t * 3) * Math.min(0.35, pt.hover * 0.15)
     else if (pt.landing) {
       const k = Math.min(1, (now - pt.landing) / 520)
-      pt.model.position.z = HOVER * (1 - easeOutBack(k))
+      pt.model.position.z = pt.hover * (1 - easeOutBack(k))
       if (k >= 1) pt.landing = null
     } else pt.model.position.z = 0
     if (pt.ringColor) {
@@ -673,6 +817,7 @@ function tick(e, props, labelsEl) {
       pt.ring.scale.set(1, 1, 1)
     } else pt.ringMat.opacity = 0
     for (const m of pt.markMats) if (isCur && m.emissive) m.emissiveIntensity = 0.6 + 0.5 * Math.sin(t * 5)
+    if (isCur && pt.target) pt.target.material.opacity = 0.7 + 0.3 * Math.sin(t * 5)
   }
   // Labels for the parts that matter right now.
   if (!labelsEl) return
@@ -690,7 +835,7 @@ function tick(e, props, labelsEl) {
       labelsEl.appendChild(div)
       e.labels.set(ref, div)
     }
-    pt.place.localToWorld(_v.set(pt.ex.cx, pt.ex.cy + pt.ex.h / 2, pt.g.height + (ref === props.project.current ? HOVER + 0.8 : 0.6)))
+    pt.place.localToWorld(_v.set(pt.ex.cx, pt.ex.cy + pt.ex.h / 2, pt.g.height + (ref === props.project.current ? pt.hover + 0.8 : 0.6)))
     _v.project(e.camera)
     const hidden = _v.z > 1 || (e.side === 'top') !== (pt.side !== 'bottom') // not on the visible side
     div.style.display = hidden && pt.g.style !== 'header' ? 'none' : 'block'

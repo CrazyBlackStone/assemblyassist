@@ -60,7 +60,7 @@ describe('assistant', () => {
   it('prompt carries the board state and library', () => {
     const [sys, user] = Assistant.buildMessages('do the LEDs first', project)
     expect(sys.content).toMatch(/braid-bridge/)
-    expect(user.content).toMatch(/Current part: U1/)
+    expect(user.content).toMatch(/Current part: C9/)
   })
   it('simulated answers validate', () => {
     for (const t of ['capacitors next', 'how do I fix a bridge']) expect(() => Assistant.validate(JSON.parse(Assistant.simulate(t, project)), project)).not.toThrow()
@@ -70,6 +70,6 @@ describe('assistant', () => {
 describe('order suggestion', () => {
   it('simulated plan validates and covers every part', () => {
     const { data } = Order.validate(board, JSON.parse(Order.simulate(board)))
-    expect(data.categories.flatMap((c) => c.refs)).toHaveLength(20)
+    expect(data.categories.flatMap((c) => c.refs)).toHaveLength(23)
   })
 })

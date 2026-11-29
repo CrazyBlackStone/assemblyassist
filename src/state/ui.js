@@ -14,6 +14,7 @@ export const ui = createStore({
     logOpen: false,
     viewCmd: null, // { type: 'zoom-in'|'zoom-out'|'fit'|'focus', ref, nonce }
     viewSide: null, // null = follow the current part's side
+    viewHeading: null, // direction of the 3D view's screen-right on the board, degrees (panel 1 turns with it)
     toast: null,
   },
 })

@@ -45,14 +45,18 @@ describe('footprints and polarity', () => {
 describe('board loading', () => {
   const board = loadBoardFromText({ ...demoBoardText, source: 'demo' })
   it('loads the demo board with locations', () => {
-    expect(Object.keys(board.parts)).toHaveLength(20)
-    expect(board.excluded).toEqual(['R5'])
+    expect(Object.keys(board.parts)).toHaveLength(23)
+    expect(board.excluded).toEqual(['R6'])
     expect(board.hasLocations).toBe(true)
     expect(board.warnings).toEqual([])
-    const caps = board.groups.find((g) => g.value === '100nF')
-    expect(caps.refs).toEqual(['C3', 'C4', 'C5', 'C6', 'C7', 'C8'])
-    expect(caps.spares).toBe(2)
+    // 100 nF comes in two sizes: two groups, which the size line tells apart.
+    const caps = board.groups.filter((g) => g.value === '100nF')
+    expect(caps.map((g) => g.refs)).toEqual([['C3', 'C4', 'C9'], ['C5', 'C6']])
+    expect(caps[0].spares).toBe(2)
+    expect(board.parts.C3.size.code).toBe('0402')
+    expect(board.parts.C5.size.code).toBe('0603')
     expect(board.parts.C8.loc).toMatchObject({ x: 20, y: 9, rot: 0, side: 'top' })
+    expect(board.parts.C9.loc.side).toBe('bottom')
   })
   it('gives a stable id for the same board', () => {
     expect(loadBoardFromText({ ...demoBoardText }).id).toBe(board.id)

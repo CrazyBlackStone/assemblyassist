@@ -2,6 +2,7 @@ import { loadBoardFromText, BoardFileError } from '../bom/board.js'
 import { renderTop, fallbackRender, alignToRender } from '../gerber/render.js'
 import { identifyFile } from '../gerber/identify.js'
 import { parseIpc356 } from '../bom/ipc356.js'
+import { fitPastePads } from '../bom/fit.js'
 import { newProject, saveProject, projectReducer, workspace } from '../../state/projects.js'
 import { demoBoardText } from '../../data/demoBoard.js'
 
@@ -52,7 +53,9 @@ export async function rebuild(project, { bomChanged = true } = {}) {
   if (render) {
     const aligned = alignToRender(p.board, render)
     if (aligned.note) notes.push(aligned.note)
-    p = projectReducer(p, { type: 'set-render', render, board: aligned.board })
+    const fitted = fitPastePads(aligned.board, render.pads)
+    notes.push(...fitted.notes)
+    p = projectReducer(p, { type: 'set-render', render, board: fitted.board })
   } else {
     p = projectReducer(p, { type: 'set-render', render: board.hasLocations ? fallbackRender(p.board) : null })
   }
@@ -84,6 +87,7 @@ export async function createDemoProject() {
     gerbers: Object.entries(demoGerbers).map(([path, text]) => ({ name: path.split('/').pop(), text, ...identifyFile(path, text) })),
     bom: { name: 'demo-bom.csv', text: demoBoardText.bomText },
     cpl: { name: 'demo-cpl.csv', text: demoBoardText.pnpText },
+    netlist: { name: 'demo.ipc', text: demoBoardText.netlistText },
   }
   const { project } = await rebuild(base)
   await saveProject(project)

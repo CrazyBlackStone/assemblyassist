@@ -30,6 +30,10 @@ Workspace (projects) → Setup (files, options, phone, order) → Build (rail ·
 - **Front and back.** Each category belongs to one side; the build does one side, then asks you to flip the board. The back goes first only when it has nothing but low SMD parts and the front has something tall. Camera calibration is kept per side.
 - **Files are identified by content.** Tools name layers differently (Allegro `TOP.art`, Altium `.GTL`, KiCad `-F_Cu.gbr`), so headers come first and names second.
 - **3D sizes come from data, not guesses.** Package names are parsed (EIA codes, IPC-7351, KiCad names) and heights come from datasheet tables. Unknown packages use the netlist's real pads.
+- **Telling sizes apart.** Every screen shows one size description (`sizeInfo` in `packages.js`): the EIA code whatever the footprint is called (metric, IPC-7351), the body dimensions, and whether it was read from the pads. Values that come in more than one size get a warning in panel 1, the board's chip sizes are drawn to scale, and the placement check is told the expected size in pixels and may answer `wrong_size`.
+- **Real pads, three sources.** In order: the IPC-D-356 netlist (pads and pin numbers), the Gerber paste layer (pads without pin numbers, matched by expected land pattern in `src/lib/bom/fit.js`), then the package library. Paste pads also fix a placement rotation that is a quarter turn off. Setup asks for the netlist, by part name, when some packages are unknown.
+- **One view for both panels.** `src/lib/view.js` maps board coordinates to the screen from the 3D camera's heading and the side; panel 1's close-up uses the same mapping, so the part points the same way in both, also after rotating or turning the board over.
+- **Turning the board over.** The 3D board turns about its own Y axis (left and right swap, like turning a real board over); it does so by itself when the build reaches the other side's parts. The view follows the current part by default.
 - **Gerbers drive the board view.** Tracespace renders both sides as textures for the 3D board; the CPL is checked against the outline and re-centred (with a note) when it uses a different origin. Without Gerbers the outline comes from the parts.
 - **Calibrated crops.** Two taps map board millimetres to camera pixels. Each check crops one part, sized to its footprint, from a full-resolution frame of the same video track, and rotates it to the reference orientation. The prompt then says where the mark must be ("top-left", "left").
 - **Soldering check is a project setting.** With paste, the model is asked about placement and orientation only, and solder issues it reports anyway are dropped.
@@ -65,10 +69,11 @@ STEP is a CAD format; showing it in a browser needs OpenCASCADE compiled to WebA
 3. A review of `src/data/techniques.json`, which is all draft.
 4. 10–20 single-component photos for `test-set/`.
 5. An Altium export (Gerbers + pick-and-place), to confirm that path the way the Allegro example confirmed Allegro.
+6. A real board with many passives of different sizes (its Gerbers, pick-and-place, BOM and IPC-D-356 netlist), to check size reading and pad matching beyond the demo.
 
 ## Known limits
 
 - Orientation drawings and crops assume KiCad's zero-rotation convention; JLCPCB CPL rotations differ for some packages. The board silkscreen is the final authority.
-- Through-hole headers are assumed to have their origin on pin 1 (KiCad). A CPL that uses the part centre shifts them by half the header.
+- Through-hole headers are assumed to have their origin on pin 1 (KiCad). A CPL that uses the part centre shifts them by half the header. SMD parts don't have this problem when the paste layer or netlist is there: their bodies sit on their real pads.
 - Bottom-side placement assumes the KiCad/Allegro convention (footprint mirrored left–right). The netlist, when present, gives exact pads either way.
 - The verification crop assumes the phone is roughly overhead; strong tilt needs a recalibration closer to the parts being checked.

@@ -1,4 +1,4 @@
-import { shortFootprint } from './footprint.js'
+import { shortFootprint, describeFootprint } from './footprint.js'
 import { refPrefix } from './refs.js'
 
 // Package geometry in mm, in the part's own frame at rotation 0, Y up, origin = the
@@ -18,6 +18,18 @@ const METRIC_TO_IMPERIAL = {
   3225: '1210', 4516: '1806', 4520: '1808', 4532: '1812', 4564: '1825', 5025: '2010', 5750: '2220', 5764: '2225', 6332: '2512', 7451: '2920',
 }
 
+export const IMPERIAL_TO_METRIC = Object.fromEntries(Object.entries(METRIC_TO_IMPERIAL).map(([m, i]) => [i, String(m).replace(/M$/, '')]))
+
+/** The EIA chip code whose L × W is closest to the given size (within 25 %), or null. */
+export function nearestChipCode(L, W) {
+  let best = null
+  for (const [code, [l, w]] of Object.entries(CHIP_SIZES)) {
+    const err = Math.abs(L - l) / l + Math.abs(W - w) / w
+    if (!best || err < best.err) best = { code, err }
+  }
+  return best && best.err < 0.5 ? best.code : null
+}
+
 /** Pads for a chip of length L, width W (land pattern close to IPC-7351 nominal). */
 function chipPads(L, W) {
   const pw = Math.max(0.2, 0.3 * L + 0.25)
@@ -25,6 +37,8 @@ function chipPads(L, W) {
 }
 
 export function chipCode(fp) {
+  const ipc = ipc7351(fp)
+  if (ipc?.kind === 'chip') return nearestChipCode(ipc.L, ipc.W)
   const imperial = /(?:^|[^0-9])(008004|01005|0201|0402|0603|0805|1008|1206|1210|1806|1808|1812|1825|2010|2220|2225|2512|2920)(?![0-9])/.exec(fp)?.[1]
   if (imperial) return imperial
   const metric = /(\d{4}M?)_?Metric/i.exec(fp)?.[1] ?? /\b[RCL](\d{4})\b/.exec(fp)?.[1]
@@ -85,11 +99,150 @@ function dualRow(n, pitch, padX, pw, ph, bodyW, bodyH) {
  */
 export function packageGeometry(part) {
   const g = libraryGeometry(part)
-  if (part.pads?.length && part.loc) applyRealPads(g, part)
+  if (part.pads?.length && part.loc) {
+    applyRealPads(g, part)
+    if (g.family === 'generic' || g.family === 'chip2') chipFromRealPads(g, part)
+    // Unknown packages (connectors, modules) get a pin-1 mark wherever the netlist puts pin 1.
+    if (g.family === 'generic' && !g.mark && g.pads.some((p) => PIN1.test(String(p.pin ?? '')))) g.mark = { type: 'pin1', x: g.body.cx, y: g.body.cy }
+    const fromPins = markFromPins(g, part)
+    if (fromPins !== undefined) g.mark = fromPins
+  }
   g.style = styleFor(g, part)
   g.height = heightFor(g, part)
-  if (g.family === 'generic' && part.pads?.length) g.mark = padMark(g)
   return g
+}
+
+/**
+ * Two SMD pads and no recognisable package name: the land pattern tells the chip size.
+ * A named chip whose pads fit a different size keeps its name but records the conflict.
+ */
+function chipFromRealPads(g, part) {
+  if (!['R', 'C', 'L', 'D', 'LED', 'FB', 'F', 'CP'].includes(refPrefix(part.ref))) return
+  const smd = g.pads.filter((p) => !p.drill)
+  if (smd.length !== 2 || g.pads.length !== 2) return
+  const [a, b] = smd
+  const along = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y) ? 'x' : 'y'
+  const span = along === 'x' ? Math.max(a.x + a.w / 2, b.x + b.w / 2) - Math.min(a.x - a.w / 2, b.x - b.w / 2) : Math.max(a.y + a.h / 2, b.y + b.h / 2) - Math.min(a.y - a.h / 2, b.y - b.h / 2)
+  const padH = along === 'x' ? Math.max(a.h, b.h) : Math.max(a.w, b.w)
+  let best = null
+  for (const [code, [L, W]] of Object.entries(CHIP_SIZES)) {
+    const { pw, ph, px } = chipPads(L, W)
+    const err = Math.abs(span - (2 * px + pw)) / (2 * px + pw) + 0.5 * (Math.abs(padH - ph) / ph)
+    if (!best || err < best.err) best = { code, err }
+  }
+  if (!best || best.err > 0.45) return
+  const named = g.family === 'chip2' ? chipCode(shortFootprint(part.footprint)) : null
+  if (named && named !== best.code) {
+    g.sizeConflict = { named, pads: best.code }
+    return
+  }
+  if (g.family === 'generic') {
+    const [L, W] = CHIP_SIZES[best.code]
+    const { cx, cy } = g.body
+    g.family = 'chip2'
+    g.body = { w: L, h: W, cx, cy }
+    g.inferredCode = best.code
+    g.mark = markFor(g, part.polarity, refPrefix(part.ref), String(part.footprint ?? ''))
+    if (along === 'y') {
+      // Pads run along Y: turn the body (and its mark) a quarter turn.
+      g.body = { w: W, h: L, cx, cy }
+      if (g.mark) g.mark = { ...g.mark, x: cx, y: cy + (g.mark.x - cx), axis: 'y' }
+    }
+  }
+}
+
+const PIN1 = /^(1|A1|P1|PIN1)$/i
+/**
+ * With named pads (netlist), the mark goes where the netlist says: pin 1, the cathode (K, or
+ * pin 1 by the IPC convention), the plus pin of a tantalum, the minus pin of an electrolytic.
+ * Returns undefined when the pads carry no pin names.
+ */
+function markFromPins(g, part) {
+  if (!g.mark || !g.pads.some((p) => p.pin != null && p.pin !== '')) return undefined
+  const { w, h, cx, cy } = g.body
+  const pin = (re) => g.pads.find((p) => re.test(String(p.pin ?? '')))
+  if (g.mark.type === 'pin1') {
+    const p1 = pin(PIN1)
+    if (!p1) return g.mark
+    const inset = Math.min(w, h) * 0.2
+    return { type: 'pin1', x: Math.min(Math.max(p1.x, cx - w / 2 + inset), cx + w / 2 - inset), y: Math.min(Math.max(p1.y, cy - h / 2 + inset), cy + h / 2 - inset), fromPins: true }
+  }
+  const target =
+    g.mark.type === 'cathode' ? (pin(/^(K|C|CATHODE)$/i) ?? pin(PIN1)) : g.mark.type === 'plus' ? (pin(/^(\+|P|POS|PLUS)$/i) ?? pin(PIN1)) : (pin(/^(-|N|NEG|MINUS)$/i) ?? pin(/^2$/))
+  if (!target) return g.mark
+  const alongX = Math.abs(target.x - cx) >= Math.abs(target.y - cy)
+  return alongX
+    ? { type: g.mark.type, x: cx + Math.sign(target.x - cx || -1) * w * 0.32, y: cy, fromPins: true }
+    : { type: g.mark.type, x: cx, y: cy + Math.sign(target.y - cy || 1) * h * 0.32, axis: 'y', fromPins: true }
+}
+
+/**
+ * What a person at the bench needs to tell this package from others: the size code, the
+ * metric code, real dimensions, and whether the size was read from the name or the pads.
+ */
+export function sizeInfo(part, g = packageGeometry(part)) {
+  const fp = shortFootprint(part.footprint)
+  const fmt = (n) => String(Math.round(n * 100) / 100)
+  const H = g.height
+  const L = Math.max(g.body.w, g.body.h)
+  const W = Math.min(g.body.w, g.body.h)
+  const dims = `${fmt(L)} × ${fmt(W)} × ${fmt(H)} mm`
+  const code = g.family === 'chip2' ? (chipCode(fp) ?? g.inferredCode ?? null) : null
+  if (code) {
+    const metric = IMPERIAL_TO_METRIC[code]
+    return { code, metric, family: 'chip', L, W, H, dims, inferred: !chipCode(fp), tiny: ['008004', '01005', '0201', '0402'].includes(code), label: `${code}${metric ? ` (${metric} metric)` : ''}`, conflict: g.sizeConflict ?? null }
+  }
+  const d = describeFootprint(part.footprint)
+  const known = d.code && d.code !== fp
+  return { code: known ? d.code : g.real ? 'Custom' : d.code || '—', metric: null, family: g.family, L, W, H, dims, inferred: false, tiny: d.tiny, label: known ? d.label : fp || 'Unknown package', conflict: g.sizeConflict ?? null }
+}
+
+/** Value as a comparable number for R, C and L ("100nF", "0.1u", "100n" are equal), else text. */
+export function valueKey(part) {
+  const p = refPrefix(part.ref)
+  const v = String(part.value ?? '').trim()
+  if (['R', 'C', 'L', 'CP', 'FB'].includes(p)) {
+    const m = /^([\d.]+)\s*([pnuµmkKMR]?)(\d*)/.exec(v.replace(',', '.'))
+    if (m) {
+      const mult = { p: 1e-12, n: 1e-9, u: 1e-6, µ: 1e-6, m: 1e-3, k: 1e3, K: 1e3, M: 1e6, R: 1, '': 1 }[m[2]] ?? 1
+      const n = Number(m[3] ? `${m[1]}.${m[3]}` : m[1]) * mult
+      return `${p[0]}:${Number(n.toPrecision(4))}`
+    }
+  }
+  return `${p}:${v.toLowerCase()}`
+}
+
+/**
+ * Parts whose value appears on the board in more than one size (100 nF in 0402 and 0805):
+ * ref -> [{ code, refs }] for the other sizes. These are easy to mix up at the bench.
+ */
+export function sizeTwins(board) {
+  const byValue = new Map()
+  for (const part of Object.values(board.parts)) {
+    const code = sizeInfo(part).code
+    const k = valueKey(part)
+    if (!byValue.has(k)) byValue.set(k, new Map())
+    const m = byValue.get(k)
+    if (!m.has(code)) m.set(code, [])
+    m.get(code).push(part.ref)
+  }
+  const out = {}
+  for (const m of byValue.values()) {
+    if (m.size < 2) continue
+    for (const [code, refs] of m) for (const r of refs) out[r] = [...m].filter(([c]) => c !== code).map(([c, rs]) => ({ code: c, refs: rs }))
+  }
+  return out
+}
+
+/** Chip sizes used on the board for the same kind of part (R, C, L, D), smallest first. */
+export function chipSizesOnBoard(board, prefix) {
+  const codes = new Set()
+  for (const part of Object.values(board.parts)) {
+    if (refPrefix(part.ref)[0] !== prefix[0]) continue
+    const s = sizeInfo(part)
+    if (s.family === 'chip') codes.add(s.code)
+  }
+  return [...codes].sort((a, b) => CHIP_SIZES[a][0] - CHIP_SIZES[b][0])
 }
 
 function libraryGeometry({ ref, footprint, polarity }) {
@@ -244,6 +397,29 @@ function markFor(g, polarity, prefix, full) {
   return { type: 'pin1', x: cx - w / 2 + Math.min(w, h) * 0.22, y: cy + h / 2 - Math.min(w, h) * 0.22 }
 }
 
+/**
+ * Where the alignment marker goes, in the part frame: just outside the footprint, a dot at the
+ * pin-1 corner or a bar at the banded end (cathode, + or −). Shared by the 3D board and the
+ * close-up so both panels show the same mark in the same place.
+ */
+export function markerOutside(g, ex = packageExtent(g)) {
+  const mk = g.mark
+  if (!mk) return null
+  const gap = Math.max(0.25, Math.min(ex.w, ex.h) * 0.15) + 0.45
+  const sx = Math.sign(mk.x - ex.cx) || -1
+  const sy = Math.sign(mk.y - ex.cy) || 1
+  if (mk.type === 'pin1') {
+    const r = Math.min(0.8, Math.max(0.2, Math.min(ex.w, ex.h) * 0.1))
+    return { shape: 'dot', x: ex.cx + sx * (ex.w / 2 + gap * 0.8), y: ex.cy + sy * (ex.h / 2 + gap * 0.8), r }
+  }
+  if (mk.axis === 'y') {
+    const t = Math.min(0.5, Math.max(0.14, ex.h * 0.08))
+    return { shape: 'bar', x: ex.cx, y: ex.cy + sy * (ex.h / 2 + gap), w: ex.w, h: t }
+  }
+  const t = Math.min(0.5, Math.max(0.14, ex.w * 0.08))
+  return { shape: 'bar', x: ex.cx + sx * (ex.w / 2 + gap), y: ex.cy, w: t, h: ex.h }
+}
+
 /** Axis-aligned extent of body + pads in the part frame (before rotation). */
 export function packageExtent(g) {
   let minX = g.body.cx - g.body.w / 2
@@ -308,14 +484,6 @@ function applyRealPads(g, part) {
   g.pads = local
   g.tht = local.some((p) => p.drill)
   g.real = true
-}
-
-function padMark(g) {
-  const p1 = g.pads.find((p) => /^(1|A1|P1)$/i.test(p.pin))
-  if (!p1) return null
-  const { w, h, cx, cy } = g.body
-  const inset = Math.min(w, h) * 0.18
-  return { type: 'pin1', x: Math.min(Math.max(p1.x, cx - w / 2 + inset), cx + w / 2 - inset), y: Math.min(Math.max(p1.y, cy - h / 2 + inset), cy + h / 2 - inset) }
 }
 
 // ---------------- 3D: style and height ----------------

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Writes Gerber + Excellon files for the bundled demo board, generated from the demo
-// BOM/CPL and the package geometry the app uses. Re-run after changing the demo parts:
+// Writes Gerber + Excellon files and an IPC-D-356 netlist for the bundled demo board,
+// generated from the demo BOM/CPL and the package geometry the app uses. Both sides: the
+// back carries a few small SMD parts. Re-run after changing the demo parts:
 //   node scripts/make-demo-gerbers.mjs
 
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
@@ -20,6 +21,7 @@ const board = loadBoardFromText({
   pnpText: await readFile(join(demo, 'demo-pnp.csv'), 'utf8'),
 })
 const parts = Object.values(board.parts).map((p) => ({ ...p, g: packageGeometry(p) }))
+const sideOf = (p) => (p.loc.side === 'bottom' ? 'bottom' : 'top')
 
 const n = (v) => Math.round(v * 1e6)
 const xy = (p) => `X${n(p.x)}Y${n(p.y)}`
@@ -38,12 +40,12 @@ function rectRegion(cx, cy, w, h, rotDeg, loc) {
   return ['G36*', `${xy(pts[0])}D02*`, ...pts.slice(1).map((p) => `${xy(p)}D01*`), `${xy(pts[0])}D01*`, 'G37*']
 }
 
-function padLayer(func, grow, includeTht = true) {
+function padLayer(func, grow, side, includeTht = true) {
   const lines = header(func)
   const circles = new Map()
   const body = ['G01*']
   for (const p of parts) {
-    if (p.g.tht && !includeTht) continue
+    if (p.g.tht ? !includeTht : sideOf(p) !== side) continue
     for (const pad of p.g.pads) {
       if (pad.shape === 'circle') {
         const d = (pad.w + grow * 2).toFixed(3)
@@ -69,7 +71,7 @@ function padPos(ref, pin) {
   return toBoard(p.g.pads.find((x) => x.pin === pin), p.loc)
 }
 
-const cu = padLayer('Copper,L1,Top', 0)
+const cu = padLayer('Copper,L1,Top', 0, 'top')
 cu.push('%ADD20C,0.300*%', 'D20*')
 for (const [a, pa, b, pb] of TRACES) {
   const s = padPos(a, pa)
@@ -78,17 +80,17 @@ for (const [a, pa, b, pb] of TRACES) {
 }
 cu.push('M02*')
 
-const mask = [...padLayer('Soldermask,Top', 0.05), 'M02*']
-const paste = [...padLayer('Paste,Top', 0, false), 'M02*']
-const bcu = [...header('Copper,L2,Bot'), '%ADD10C,1.700*%', '%ADD11R,1.700X1.700*%']
-for (const p of parts.filter((q) => q.g.tht)) {
-  for (const pad of p.g.pads) bcu.push(pad.shape === 'circle' ? 'D10*' : 'D11*', `${xy(toBoard(pad, p.loc))}D03*`)
-}
-bcu.push('M02*')
+const mask = [...padLayer('Soldermask,Top', 0.05, 'top'), 'M02*']
+const paste = [...padLayer('Paste,Top', 0, 'top', false), 'M02*']
+const bcu = [...padLayer('Copper,L2,Bot', 0, 'bottom'), 'M02*']
+const bmask = [...padLayer('Soldermask,Bot', 0.05, 'bottom'), 'M02*']
+const bpaste = [...padLayer('Paste,Bot', 0, 'bottom', false), 'M02*']
 
-// Silkscreen: body outline, pin-1 dot, cathode bar, + sign.
-const silk = [...header('Legend,Top'), '%ADD10C,0.150*%', '%ADD11C,0.500*%', 'D10*', 'G01*']
+// Silkscreen: body outline, pin-1 dot, cathode bar, + sign (each side its own parts).
+const silkLayer = (side) => {
+const silk = [...header(`Legend,${side === 'top' ? 'Top' : 'Bot'}`), '%ADD10C,0.150*%', '%ADD11C,0.500*%', 'D10*', 'G01*']
 for (const p of parts) {
+  if (sideOf(p) !== side) continue
   const { w, h, cx, cy } = p.g.body
   const m = 0.25
   const c = [
@@ -114,6 +116,24 @@ for (const p of parts) {
   }
 }
 silk.push('M02*')
+return silk
+}
+
+// IPC-D-356 netlist (CUST 1 = 0.001 mm): every pad with its pin number, so the app knows
+// exactly where pin 1 and each cathode are.
+const ipc = ['P  JOB   ASSEMBLY-ASSIST-DEMO', 'P  UNITS CUST 1', 'P  DIM   N']
+const num = (v) => `${v < 0 ? '-' : '+'}${String(Math.round(Math.abs(v) * 1000)).padStart(6, '0')}`
+const size4 = (v) => String(Math.round(v * 1000)).padStart(4, '0')
+for (const p of parts) {
+  for (const pad of p.g.pads) {
+    const at = toBoard(pad, p.loc)
+    const tht = p.g.tht
+    const net = `N_${p.ref}_${pad.pin}`.slice(0, 14).padEnd(14)
+    const access = tht ? `D${size4(1.0)}PA00` : `      A0${sideOf(p) === 'top' ? 1 : 2}`
+    ipc.push(`${tht ? '317' : '327'}${net}   ${p.ref.padEnd(6)}-${String(pad.pin).padEnd(4)} ${access}X${num(at.x)}Y${num(at.y)}X${size4(pad.w)}Y${size4(pad.h)}R${String(Math.round(p.loc.rot) % 360).padStart(3, '0')} S0`)
+  }
+}
+ipc.push('999')
 
 const edge = [...header('Profile,NP'), '%ADD10C,0.100*%', 'D10*', 'G01*']
 const corners = [
@@ -133,10 +153,14 @@ const files = {
   'demo-F_Cu.gbr': cu,
   'demo-B_Cu.gbr': bcu,
   'demo-F_Mask.gbr': mask,
+  'demo-B_Mask.gbr': bmask,
   'demo-F_Paste.gbr': paste,
-  'demo-F_Silkscreen.gbr': silk,
+  'demo-B_Paste.gbr': bpaste,
+  'demo-F_Silkscreen.gbr': silkLayer('top'),
+  'demo-B_Silkscreen.gbr': silkLayer('bottom'),
   'demo-Edge_Cuts.gbr': edge,
   'demo-PTH.drl': drl,
 }
 for (const [name, lines] of Object.entries(files)) await writeFile(join(out, name), lines.join('\n') + '\n')
+await writeFile(join(demo, 'demo.ipc'), ipc.join('\n') + '\n')
 console.log(`Wrote ${Object.keys(files).length} files to ${out}`)

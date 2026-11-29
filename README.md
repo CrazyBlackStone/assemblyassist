@@ -14,7 +14,7 @@ npm install
 npm run dev
 ```
 
-The workspace opens with a **Demo board** project (Gerbers, BOM and CPL included), so everything works with no uploads and no hardware.
+The workspace opens with a **Demo board** project (Gerbers, BOM, CPL and netlist included), so everything works with no uploads and no hardware. It has chip parts from 0402 to 1206, with 100 nF in two sizes, and a few parts on the back.
 
 ```bash
 npm test
@@ -23,16 +23,22 @@ npm test
 ## Screens
 
 - **Workspace**: your projects, each with a board thumbnail and progress. Projects are stored in the browser (IndexedDB). The Light / Dark / Auto switch sets the appearance.
-- **Setup**: drop the fabrication zip (or loose files) from any EDA tool, plus the CPL and an optional BOM; turn the soldering check off for solder paste; choose camera and microphone; pair the phone by QR code; drag the BOM into the order you want (front and back are ordered separately), or ask for a suggested order.
+- **Setup**: drop the fabrication zip (or loose files) from any EDA tool, plus the CPL, an optional BOM and the IPC-D-356 netlist (recommended when some parts have unknown packages; the row says which); turn the soldering check off for solder paste; choose camera and microphone; pair the phone by QR code; drag the BOM into the order you want (front and back are ordered separately), or ask for a suggested order. Tapping a part in the list turns the preview to its side and zooms to it.
 - **Build**:
   - **Left rail**: the build order as ref des. Tap it to open the full list, where parts and whole categories can be dragged.
-  - **Panel 1**: the current part with a drawing of its package as it sits on the board, the pin-1 or polarity mark lit, the next part, and Back / Skip / Next.
-  - **Panel 2**: the board in 3D, textured from the Gerbers, with every placed part as a model at its real size. The current part hovers and lands when placed, and the view flips to the back for back-side parts. Zoom with scroll or pinch, pan by dragging, tilt with a right-drag or two fingers, double-tap a part to zoom on it, or use the + / − / fit / flip buttons.
+  - **Panel 1**: the current part:
+    - **Size:** its EIA code (0402, 0603 …) and dimensions, a warning when the same value also comes in another size on the board (take the right reel), and the chip sizes on the board drawn to scale.
+    - **Close-up:** a close-up of the real board around the part, turned exactly like panel 2 and mirrored when the board is turned over. It shows the part seated on its pads with a scale bar, and the pin-1 or polarity mark lit next to an amber alignment mark.
+    - **Direction and controls:** which way the mark faces in words, the next part, and **Back / Skip / Placed**.
+  - **Panel 2**: the board in 3D, textured from the Gerbers, with every placed part as a model at its real size.
+    - **Turning over:** when the build reaches the back-side parts, the board turns over by itself, left and right swapping as on a real board.
+    - **Follow:** by default the view follows the current part, framed with its neighbours, so an 0402 is as easy to see as a chip. A soft spotlight sits on the part, it hovers above its pads, and an amber mark on the board shows where its pin 1 or band goes.
+    - **Controls:** zoom with scroll or pinch, pan by dragging, tilt with a right-drag or two fingers, double-tap a part to zoom on it, or use the + / − / whole board / follow / turn-over / rotate buttons. Panel 1 turns along with any rotation.
   - **Panel 3**: the phone camera. After **Next**, it blurs and shows the cropped part with the AI's orientation and solder verdict.
   - **Bottom bar**: what was heard, what the app answers, and a soldering tip for the current package.
   - **Done** (top right): re-checks every placed part from one photo, lighting each up on the board in turn.
 
-Keyboard (works with a USB foot pedal): `Space` next · `S` skip · `Z` back · `K` check · `Y` confirm · hold `T` to talk.
+Keyboard (works with a USB foot pedal): `Space` placed · `S` skip · `Z` back · `K` check · `Y` confirm · hold `T` to talk.
 
 Voice: *next, skip, back, C8 next, capacitors next, go to U2, where is C8, zoom in, zoom on C8, show the back, do the back first, check, looks good, review*. Anything else, such as *"do the resistors before the LEDs"* or *"how do I fix a bridge?"*, goes to the language model, which can only act on parts and categories that exist on the board.
 
@@ -43,9 +49,11 @@ Voice: *next, skip, back, C8 next, capacitors next, go to U2, where is C8, zoom 
 | Gerbers | Any RS-274X/X2 set: KiCad, Altium/Protel (.GTL, .GBO, .GM1 …), Cadence Allegro/OrCAD (.art), Eagle (.cmp, .sol …). Layers are identified from the file's own header (Gerber X2 attributes, Allegro layer records) before the file name. Excellon drill files in any extension (.drl, .txt, .xln). Rout paths, inner layers, assembly and drill drawings are recognised and left out. |
 | Placement (CPL) | KiCad .pos (CSV or ASCII), Altium pick-and-place (CSV or text), Allegro `place_txt`, JLCPCB CPL, generic CSV. Units mm, mil or inch. Bottom side from Layer/Side/TB or Allegro "mirror". |
 | BOM | Optional. KiCad, Altium, JLCPCB or generic CSV. Without one, parts and packages come from the placement file. |
-| Netlist | Optional IPC-D-356 (.ipc): gives the real pad layout of every part, used to size parts the package library doesn't know (connectors, modules). |
+| Netlist | IPC-D-356 (.ipc), recommended: the real pad layout of every part with pin numbers, so pin 1 and cathodes are exact and parts the package library doesn't know (connectors, modules) get their real size. KiCad: File → Fabrication Outputs → IPC-D-356. Altium: Fabrication Outputs → Test Point Report (IPC-D-356A). Allegro: File → Export → IPC 356. |
 
 A fab zip can carry all of these; the app sorts them into the right slots.
+
+Without a netlist, each SMD part's pads come from the Gerber paste layer, matched to the part by the land pattern its package should have. The pads size parts with unknown footprint names (two pads of an 0603 land pattern read as 0603). They also put each body exactly on its pads, and correct a placement rotation that is a quarter turn off (or a half turn, for asymmetric packages). Setup lists every correction it makes.
 
 ## 3D models
 
@@ -55,7 +63,7 @@ Each part is drawn at its real size:
 - **Through-hole parts:** axial, disc, film-box and radial parts.
 - **IPC-7351 footprint names:** names such as `RESC1608X55N` or `SOIC127P600X175-8N` encode the dimensions directly.
 - **ICs and connectors:** SOIC, TSSOP, QFN, QFP, SOT and the usual connectors.
-- **Unknown packages:** sized from the netlist's pads.
+- **Unknown packages:** sized from the netlist's pads, or the paste layer's.
 
 Footprints named `Library:Footprint` (KiCad) also load the real KiCad 3D model from the KiCad library (CC-BY-SA 4.0), served by jsDelivr. When there's no match, the built-in dimensioned model stays.
 

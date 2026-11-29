@@ -1,6 +1,6 @@
-import { describeFootprint, shortFootprint } from '../../bom/footprint.js'
+import { shortFootprint } from '../../bom/footprint.js'
 import { MARKINGS } from '../../bom/polarity.js'
-import { packageGeometry, markDirection } from '../../bom/packages.js'
+import { packageGeometry, packageExtent, markDirection, sizeInfo, sizeTwins } from '../../bom/packages.js'
 import { pickEnum } from '../json.js'
 
 // Image task: judge ONE cropped photo of ONE placed part. Facts about the part come from
@@ -14,7 +14,7 @@ export const TASK = 'verify'
 const ORIENT = ['correct', 'wrong', 'unclear']
 const SOLDER = ['good', 'problem', 'unclear']
 const CONF = ['low', 'medium', 'high']
-const PLACEMENT_ISSUES = ['flipped', 'missing', 'misaligned', 'wrong_part', 'tombstoned', 'other']
+const PLACEMENT_ISSUES = ['flipped', 'missing', 'misaligned', 'wrong_size', 'wrong_part', 'tombstoned', 'other']
 const SOLDER_ISSUES = ['bridged', 'insufficient_solder', 'excess_solder', 'cold_joint', 'lifted_lead']
 export const ISSUES = [...PLACEMENT_ISSUES, ...SOLDER_ISSUES]
 
@@ -22,6 +22,7 @@ export const ISSUE_LABELS = {
   flipped: 'Flipped',
   missing: 'Missing',
   misaligned: 'Off its pads',
+  wrong_size: 'Wrong size?',
   wrong_part: 'Wrong part?',
   tombstoned: 'Tombstoned',
   bridged: 'Bridged pins',
@@ -33,15 +34,25 @@ export const ISSUE_LABELS = {
 }
 
 /** Built from board data only. `canonical` = the crop was rotated to the reference orientation. */
-export function buildContext(board, ref, { canonical = false, checkSoldering = true, neighbors = [] } = {}) {
+export function buildContext(board, ref, { canonical = false, checkSoldering = true, neighbors = [], pxPerMm = null } = {}) {
   const p = board.parts[ref]
   const g = packageGeometry(p)
+  const s = sizeInfo(p, g)
+  const ex = packageExtent(g)
   const polarized = Boolean(g.mark)
+  const r1 = (n) => Math.round(n * 10) / 10
+  const twins = sizeTwins(board)[ref]
   return {
     ref,
     value: p.value,
     footprint: shortFootprint(p.footprint),
-    size: describeFootprint(p.footprint).label,
+    size: `${s.label}, body ${s.dims}`,
+    // In a calibrated crop the scale is known, so the model can compare the part with its pads.
+    scale:
+      canonical && pxPerMm
+        ? `In this image 1 mm is about ${Math.round(pxPerMm)} px: the body should be about ${Math.round(Math.max(g.body.w, g.body.h) * pxPerMm)} × ${Math.round(Math.min(g.body.w, g.body.h) * pxPerMm)} px and the whole footprint with pads about ${Math.round(ex.w * pxPerMm)} × ${Math.round(ex.h * pxPerMm)} px (${r1(ex.w)} × ${r1(ex.h)} mm).`
+        : null,
+    twins: twins ? twins.map((t) => `${t.code} (${t.refs.join(', ')})`).join(', ') : null,
     polarized,
     markLabel: polarized ? (g.mark.type === 'pin1' ? 'pin-1 dot or notch' : MARKINGS[p.polarity.marking]?.label ?? 'polarity mark') : null,
     markWhere: polarized && canonical ? markDirection(g, 0) : null,
@@ -63,7 +74,7 @@ export function buildMessages(ctx, imageDataUrl) {
     ctx.checkSoldering
       ? 'Check orientation and the solder joints.'
       : 'The board uses solder paste that is not reflowed yet: check placement and orientation only, not solder joints.',
-    `Issue types: ${issues.join(', ')}.`,
+    `Issue types: ${issues.join(', ')}. Use wrong_size when the part is clearly bigger or smaller than its pads or than the expected size.`,
     'Reply with JSON only:',
     '{"observed":"one short sentence about what is visible",',
     '"orientation":"correct|wrong|unclear",',
@@ -73,6 +84,8 @@ export function buildMessages(ctx, imageDataUrl) {
   ].join(' ')
   const lines = [
     `Expected part: ${ctx.ref}, ${ctx.value || 'value unknown'}, package ${ctx.footprint || 'unknown'} (${ctx.size}).`,
+    ctx.scale ?? '',
+    ctx.twins ? `This board also has ${ctx.value} in another size: ${ctx.twins}. A part that looks too big or too small for the pads may be from the wrong reel.` : '',
     ctx.polarized
       ? ctx.markWhere
         ? `It is polarized. The image is rotated to the reference orientation, so the ${ctx.markLabel} must be at the ${ctx.markWhere} of the part. If it is on the opposite side, orientation is wrong.`

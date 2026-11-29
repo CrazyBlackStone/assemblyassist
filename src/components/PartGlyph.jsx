@@ -1,8 +1,7 @@
 import { refPrefix } from '../lib/bom/refs.js'
-import { packageExtent, markDirection } from '../lib/bom/packages.js'
 
-// Draws a part from its package geometry, in mm, screen orientation (y down).
-// Used at board scale in the board view and large in the part panel.
+// Draws a part from its package geometry, in mm, in its own frame with Y down. Used by the
+// close-up in the part panel, seated on its pads.
 
 const METAL = '#cfd3d8'
 const GOLD = '#e0b552'
@@ -61,38 +60,5 @@ export function PartBody({ part, g, highlight = false, scale = 1 }) {
         <rect x={mk.x - w * 0.07} y={-cy - h / 2} width={w * 0.14} height={h} fill={hi ?? markColor(part)} className={highlight ? 'lit' : undefined} />
       )}
     </g>
-  )
-}
-
-const ARROWS = { top: '↑', 'top-right': '↗', right: '→', 'bottom-right': '↘', bottom: '↓', 'bottom-left': '↙', left: '←', 'top-left': '↖', centre: '•' }
-const MARK_NAMES = { pin1: 'Pin 1', cathode: 'Cathode', plus: 'Plus +', minus: 'Minus −' }
-
-/**
- * Mark name + arrow for the part as it appears on screen (part rotation + view rotation).
- * A back-side part is seen with the board flipped over, which turns its rotation around.
- */
-export function orientationLabel(g, rot, viewRotation, side = 'top') {
-  if (!g.mark) return null
-  const dir = markDirection(g, (side === 'bottom' ? -rot : rot) - viewRotation)
-  return { name: MARK_NAMES[g.mark.type], arrow: ARROWS[dir] ?? '', dir }
-}
-
-/** Standalone drawing for the part panel, rotated as it will sit on the board. */
-export function PartGlyph({ part, g, rot, viewRotation, side = 'top' }) {
-  const e = packageExtent(g)
-  const r = Math.hypot(e.w, e.h) * 0.62
-  const turn = side === 'bottom' ? viewRotation + rot : viewRotation - rot
-  return (
-    <svg viewBox={`${-r} ${-r} ${2 * r} ${2 * r}`} role="img" aria-label={`${part.ref} package`}>
-      <defs>
-        <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
-          <feGaussianBlur stdDeviation={r * 0.02} />
-        </filter>
-      </defs>
-      <circle cx={0} cy={0} r={r * 0.97} fill="none" stroke="var(--separator)" strokeWidth={r * 0.01} />
-      <g transform={`rotate(${turn}) translate(${-e.cx} ${e.cy})`}>
-        <PartBody part={part} g={g} highlight scale={r / 4} />
-      </g>
-    </svg>
   )
 }

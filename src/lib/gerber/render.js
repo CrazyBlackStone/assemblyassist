@@ -81,6 +81,7 @@ export async function renderRead(readResult) {
   const board = renderBoard(layersResult)
   const [vx, vy, vw, vh] = layersResult.boardShapeRender.viewBox
   return {
+    pads: pastePads(readResult, plotResult),
     svg: recolor(stringifySvg(board.top)),
     // Seen from below (tracespace mirrors it left-right), the way the board looks when flipped over.
     svgBottom: recolor(stringifySvg(board.bottom)),
@@ -89,6 +90,53 @@ export async function renderRead(readResult) {
     layers: readResult.layers.map((l) => ({ name: l.filename, type: l.type, side: l.side })),
     hasOutline: readResult.layers.some((l) => l.type === 'outline'),
   }
+}
+
+/** Bounding box of one plotted shape or region (Gerber units, Y up), or null for strokes. */
+function shapeBox(node) {
+  const box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity }
+  const add = (x, y) => {
+    box.minX = Math.min(box.minX, x)
+    box.maxX = Math.max(box.maxX, x)
+    box.minY = Math.min(box.minY, y)
+    box.maxY = Math.max(box.maxY, y)
+  }
+  const addShape = (sh) => {
+    if (sh.type === 'rectangle') (add(sh.x, sh.y), add(sh.x + sh.xSize, sh.y + sh.ySize))
+    else if (sh.type === 'circle') (add(sh.cx - sh.r, sh.cy - sh.r), add(sh.cx + sh.r, sh.cy + sh.r))
+    else if (sh.type === 'polygon') sh.points.forEach(([x, y]) => add(x, y))
+    else if (sh.type === 'outline') sh.segments.forEach((g) => (add(...g.start), add(...g.end)))
+    else if (sh.type === 'layeredShape') sh.shapes.filter((x) => !x.erase).forEach(addShape)
+  }
+  if (node.type === 'imageShape') addShape(node.shape)
+  else if (node.type === 'imageRegion') node.segments.forEach((g) => (add(...g.start), add(...g.end)))
+  else return null
+  return Number.isFinite(box.minX) ? box : null
+}
+
+/**
+ * Every pad on the top and bottom paste layers, in board mm (Y up): { top: [{x,y,w,h}], bottom }.
+ * Paste openings are exactly the SMD pads, with no traces or vias, so they show where each
+ * part really sits even without a netlist.
+ */
+export function pastePads(readResult, plotResult) {
+  const out = { top: [], bottom: [] }
+  const r3 = (n) => Math.round(n * 1000) / 1000
+  for (const layer of readResult.layers) {
+    if (layer.type !== 'solderpaste' || !(layer.side in out)) continue
+    const tree = plotResult.plotTreesById[layer.id]
+    if (!tree) continue
+    const k = tree.units === 'in' ? 25.4 : 1
+    for (const node of tree.children) {
+      const b = shapeBox(node)
+      if (!b) continue
+      const w = (b.maxX - b.minX) * k
+      const h = (b.maxY - b.minY) * k
+      if (w <= 0 || h <= 0 || w > 30 || h > 30) continue
+      out[layer.side].push({ x: r3(((b.minX + b.maxX) / 2) * k), y: r3(((b.minY + b.maxY) / 2) * k), w: r3(w), h: r3(h) })
+    }
+  }
+  return out
 }
 
 /** Board box from part extents when there are no Gerbers. */

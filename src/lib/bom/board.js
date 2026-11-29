@@ -1,6 +1,7 @@
 import { parseDelimited, findColumn, parseNumber, parseYesNo, looksBinary } from './csv.js'
 import { expandRefs, compareRefs } from './refs.js'
-import { describeFootprint, shortFootprint } from './footprint.js'
+import { shortFootprint } from './footprint.js'
+import { sizeInfo } from './packages.js'
 import { detectPolarity } from './polarity.js'
 
 // Column aliases for common CAD exports (KiCad, Altium, EasyEDA, Eagle, JLCPCB).
@@ -182,6 +183,17 @@ function hashString(s) {
   return (h >>> 0).toString(36)
 }
 
+/** Size of every part from its package and real pads; notes parts whose pads fit another size. */
+export function refreshSizes(parts, warnings = []) {
+  for (const p of Object.values(parts)) {
+    p.size = sizeInfo(p)
+    const c = p.size.conflict
+    const note = c && `${p.ref} is listed as ${c.named} but its pads fit ${c.pads}. Check which part to use.`
+    if (note && !warnings.includes(note)) warnings.push(note)
+  }
+  return warnings
+}
+
 /**
  * Build the board model from parsed BOM rows and optional PnP locations.
  * Parts with identical value + footprint share a group so they are placed together.
@@ -217,14 +229,16 @@ export function buildBoard({ name, source, bom, pnp, pads = null }) {
         ref,
         value: row.value,
         footprint,
-        size: describeFootprint(footprint),
+        size: null,
         polarity: detectPolarity({ ref, footprint, override: row.polarized }),
         group: group.id,
         loc: pnp?.locations?.[ref] ?? null,
         pads: pads?.[ref] ?? null,
+        padSource: pads?.[ref] ? 'netlist' : null,
       }
     }
   }
+  refreshSizes(parts, warnings)
   groups.forEach((g) => g.refs.sort(compareRefs))
   const realGroups = groups.filter((g) => g.refs.length > 0)
 

@@ -26,7 +26,9 @@ describe('voice grammar', () => {
   it('chooses what to place next', () => {
     expect(cmd('C8 next')).toEqual({ type: 'move-next', refs: ['C8'] })
     expect(cmd('do the LEDs next').type).toBe('category-next')
-    expect(cmd('capacitors next').categoryId).toBe(plan.categories.find((c) => c.name === 'Capacitors').id)
+    // "Capacitors" exists on both sides: the current part's side wins.
+    expect(parseCommand('capacitors next', board, plan, 'C9').categoryId).toBe('cat_bottom_capacitors')
+    expect(parseCommand('capacitors next', board, plan, 'U1').categoryId).toBe('cat_top_capacitors')
     expect(cmd('go to U2')).toEqual({ type: 'jump', ref: 'U2' })
   })
   it('controls the board view and sides', () => {
@@ -43,7 +45,10 @@ describe('voice grammar', () => {
   })
   it('answers where-is questions', () => {
     expect(cmd('where is C8')).toEqual({ type: 'where', ref: 'C8' })
-    expect(cmd('where are the 100 nanofarad').groups.map((g) => g.value)).toEqual(['100nF'])
+    // 100 nF comes in two sizes on the demo board: both groups answer.
+    const groups = cmd('where are the 100 nanofarad').groups
+    expect(groups.map((g) => g.value)).toEqual(['100nF', '100nF'])
+    expect(new Set(groups.map((g) => g.footprint)).size).toBe(2)
     expect(parseValue('4k7').num).toBeCloseTo(4700)
   })
 })

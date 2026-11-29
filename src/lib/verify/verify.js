@@ -49,7 +49,7 @@ export function partCrop(src, part, cal) {
   ctx.rotate(-phi)
   ctx.drawImage(src, -c.x, -c.y)
   const inFrame = c.x > 0 && c.y > 0 && c.x < W && c.y < H
-  return { canvas, canonical: true, inFrame, pxPerMm }
+  return { canvas, canonical: true, inFrame, pxPerMm, cropPxPerMm: out / sideMm }
 }
 
 /** Fallback without calibration: a square around a tap, a fifth of the frame. */
@@ -74,7 +74,7 @@ export async function verifyPart({ project, ref, still, tap, signal }) {
   crops.set((s) => ({ ...s, [ref]: crop }))
   const quality = assessQuality(cropped.canvas)
   const near = neighbors(project.board, ref, 5, 4).map((n) => `${n.ref} ${n.value}`)
-  const ctx = Verify.buildContext(project.board, ref, { canonical: cropped.canonical, checkSoldering: project.settings.verifySoldering, neighbors: near })
+  const ctx = Verify.buildContext(project.board, ref, { canonical: cropped.canonical, checkSoldering: project.settings.verifySoldering, neighbors: near, pxPerMm: cropped.cropPxPerMm ?? null })
   const res = await runTask({
     task: Verify.TASK,
     signal,

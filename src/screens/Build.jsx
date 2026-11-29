@@ -101,16 +101,13 @@ export function Build({ navigate }) {
                 viewCmd={u.viewCmd}
                 onPick={(ref) => dispatch({ type: 'jump', ref })}
                 onFlip={() => setUi({ viewSide: (u.viewSide ?? partSide) === 'top' ? 'bottom' : 'top' })}
+                onRotate={() => dispatch({ type: 'setting', key: 'viewRotation', value: ((p.settings.viewRotation ?? 0) + 90) % 360 })}
+                onHeading={(h) => setUi({ viewHeading: h })}
               />
             </Suspense>
           ) : (
             <div className="empty-cam muted">No positions yet. Add a placement file to see the board.</div>
           )}
-          <div className="corner br">
-            <button className="btn icon sm" onClick={() => dispatch({ type: 'setting', key: 'viewRotation', value: ((p.settings.viewRotation ?? 0) + 90) % 360 })} aria-label="Turn board view" title="Turn board view 90°">
-              <Icon name="rotate" />
-            </button>
-          </div>
         </section>
         <CameraPanel project={p} />
       </main>

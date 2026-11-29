@@ -121,7 +121,7 @@ const has = (t, ...words) => words.some((w) => new RegExp(`\\b${w}\\b`).test(t))
  *  types: placed, skip, back, jump, move-next, category-next, where, where-value, value,
  *         check, confirm, problem, review, repeat, help, unknown
  */
-export function parseCommand(transcript, board, plan = null) {
+export function parseCommand(transcript, board, plan = null, current = null) {
   const t = String(transcript ?? '').toLowerCase().replace(/[.!?,]/g, ' ').replace(/\s+/g, ' ').trim()
   if (!t) return { type: 'unknown' }
   const refs = board ? Object.keys(board.parts) : []
@@ -162,6 +162,12 @@ export function parseCommand(transcript, board, plan = null) {
         .some((w) => new RegExp(`\\b${w.replace(/s$/, '')}s?\\b`).test(t)),
     )
     if (cats.length === 1) return { type: 'category-next', categoryId: cats[0].id }
+    // The same category on both sides ("Capacitors" front and back): the current part's side.
+    if (cats.length > 1 && new Set(cats.map((c) => c.name)).size === 1) {
+      const side = current && board?.parts[current]?.loc?.side === 'bottom' ? 'bottom' : 'top'
+      const pick = cats.find((c) => (c.side ?? 'top') === side) ?? cats[0]
+      return { type: 'category-next', categoryId: pick.id }
+    }
   }
   if (ref && has(t, 'next', 'after this', 'then')) return { type: 'move-next', refs: [ref] }
   if (ref && has(t, 'go', 'jump', 'show', 'open', 'now', 'switch')) return { type: 'jump', ref }
