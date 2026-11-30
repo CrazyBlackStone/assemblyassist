@@ -21,12 +21,14 @@ export function parseIpc356(text) {
     if (!/^3[1-3]7/.test(line)) continue
     const ref = line.slice(20, 26).trim()
     if (!ref || /^VIA$/i.test(ref)) continue
-    const rest = line.slice(26)
+    // Fields after the pin (column 33 on): drill, plating, access layer, X/Y, size. Read them
+    // from there only: pin names like A12 or D1 (USB-C, BGAs) must not be taken for them.
+    const rest = line.slice(32)
     const pos = /X([+-]\d{4,7})Y([+-]\d{4,7})/.exec(rest)
     if (!pos) continue
     const after = rest.slice(pos.index + pos[0].length)
     const size = /^X(\d{4})(?:Y(\d{4}))?(?:R(\d{3}))?/.exec(after)
-    const access = Number(/A(\d\d)/.exec(rest)?.[1] ?? 0)
+    const access = Number(/A(\d\d)/.exec(rest.slice(0, pos.index))?.[1] ?? 0)
     maxAccess = Math.max(maxAccess, access)
     const drill = /D(\d{4})/.exec(rest.slice(0, pos.index))
     const w = size ? Number(size[1]) * k : 0.5

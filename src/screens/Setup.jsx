@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import { useStore } from '../lib/store.js'
 import { project, dispatch, saveProject } from '../state/projects.js'
@@ -10,6 +10,10 @@ import { isStaleBuild, STALE_MESSAGE } from '../lib/freshImport.js'
 import { defaultPlan } from '../lib/plan/plan.js'
 import * as OrderPlan from '../lib/ai/tasks/orderPlan.js'
 import { useAiTask } from '../lib/ai/useAiTask.js'
+import { runTask } from '../lib/ai/provider.js'
+import * as ModelCheck from '../lib/ai/tasks/modelCheck.js'
+import { prepareModels, modelsCurrent } from '../lib/models/prepare.js'
+import { loadModelIndex } from '../lib/models/kicad.js'
 import { BomList } from '../components/BomList.jsx'
 import { CostChip } from '../components/BuildChrome.jsx'
 import { Icon, AiBadge, MarkWrong, Switch, Seg } from '../components/ui.jsx'
@@ -98,7 +102,7 @@ export function Setup({ navigate }) {
     setPicked({ ref, at: Date.now() })
   }
   // Parts whose package the app can't size from its name, and that have no real pads.
-  const unknown = Object.values(p.board?.parts ?? {}).filter((x) => !x.pads?.length && (x.size?.code === 'Custom' || x.size?.family === 'generic'))
+  const unknown = Object.values(p.board?.parts ?? {}).filter((x) => !x.pads?.length && !x.fp?.pads?.length && !x.body && (x.size?.code === 'Custom' || x.size?.family === 'generic'))
   const fileLabel = { gerber: p.files.gerbers.length ? `${p.files.gerbers.length} layers` : null, bom: p.files.bom?.name, cpl: p.files.cpl?.name }
   const hasBack = Boolean(p.render?.svgBottom) || Object.values(p.board?.parts ?? {}).some((x) => x.loc?.side === 'bottom')
   const ready = Boolean(p.board && p.plan)
@@ -198,6 +202,8 @@ export function Setup({ navigate }) {
             </section>
           )}
 
+          {p.board?.hasLocations && <ModelsSection p={p} />}
+
           <section className="group">
             <h2 className="section-title">Assembly</h2>
             <div className="list">
@@ -277,6 +283,14 @@ function LayerList({ files }) {
             <span className="faint">{l.name}</span>
           </span>
         ))}
+        {(files.assembly ?? []).map((l) => (
+          <span key={l.name} className="chip" title="Outlines each part's body, so parts are drawn at their real size">
+            <b>
+              {sideName(l.side)} Assembly
+            </b>{' '}
+            <span className="faint">{l.name}</span>
+          </span>
+        ))}
         {files.netlist && (
           <span className="chip" title="Pad positions for every part">
             <b>Netlist</b> <span className="faint">{files.netlist.name}</span>
@@ -326,6 +340,136 @@ function PhonePair() {
         </a>
         . Don’t point the camera at confidential designs.
       </p>
+    </section>
+  )
+}
+
+/**
+ * 3D models, checked once per board: KiCad footprint files, an AI check that each model is the
+ * right package, then a measured fit against the pads (no AI). Runs by itself after a board loads.
+ */
+function ModelsSection({ p }) {
+  const [run, setRun] = useState({ status: 'idle', step: null, error: null })
+  const started = useRef(null)
+  const board = p.board
+  const current = modelsCurrent(p.models, board)
+
+  const check = async () => {
+    const id = board.id
+    started.current = id
+    setRun({ status: 'loading', step: 'Starting', error: null })
+    try {
+      const index = await loadModelIndex()
+      const aiCheck = async (items) => {
+        const r = await runTask({
+          task: ModelCheck.TASK,
+          messages: ModelCheck.buildMessages(items),
+          simulate: () => ModelCheck.simulate(items),
+          validate: (text) => ModelCheck.validate(items, index, text),
+          format: 'text',
+          inputSummary: ModelCheck.inputSummary(items),
+          fallbackAction: 'Kept the downloaded models; each was still measured against its pads.',
+        })
+        return r.ok ? { data: r.data, issues: r.issues, meta: r.meta } : null
+      }
+      const res = await prepareModels(board, { aiCheck, onStep: (step) => started.current === id && setRun((r) => ({ ...r, step })) })
+      if (project.get()?.board?.id !== id) return // the board changed meanwhile
+      dispatch({ type: 'set-models', board: res.board, models: res.models })
+      setRun({ status: 'idle', step: null, error: null })
+    } catch (e) {
+      setRun({ status: 'error', step: null, error: e.message })
+    }
+  }
+
+  useEffect(() => {
+    if (!current && started.current !== board.id && run.status !== 'loading') check()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [board.id, current])
+
+  const m = current ? p.models : null
+  const changed = (m?.groups ?? []).filter((g) => g.source === 'ai' || g.source === 'size fix' || g.used < g.refs.length)
+  const reasonOf = (g) => {
+    const r = m.byRef[g.refs.find((ref) => m.byRef[ref]?.status === 'generated') ?? g.refs[0]]
+    return r?.reason ?? ''
+  }
+  const short = (path) => path?.split('/').pop().replace(/\.wrl$/, '')
+  return (
+    <section className="group">
+      <div className="section-title">
+        3D Models
+        <span className="spacer" />
+        {m && (
+          <button className="btn sm plain" onClick={check} disabled={run.status === 'loading'}>
+            Check Again
+          </button>
+        )}
+      </div>
+      <div className="list">
+        {run.status === 'loading' ? (
+          <div className="row">
+            <span className="spinner" style={{ width: 18, height: 18, borderWidth: 2 }} />
+            <span className="row-main">
+              <span className="row-title">Checking each part’s 3D model</span>
+              <span className="row-sub">{run.step}…</span>
+            </span>
+          </div>
+        ) : run.status === 'error' ? (
+          <div className="row">
+            <span className="row-main">
+              <span className="row-title err-text">Model check failed</span>
+              <span className="row-sub">{run.error} Parts are drawn from their pads.</span>
+            </span>
+            <button className="btn sm" onClick={check}>
+              Retry
+            </button>
+          </div>
+        ) : m ? (
+          <div className="row">
+            <span className="row-main">
+              <span className="row-title">
+                {m.counts.kicad} KiCad model{m.counts.kicad === 1 ? '' : 's'} · {m.counts.generated} drawn from pads
+              </span>
+              <span className="row-sub">
+                Each model was measured against its part’s pads{m.ai ? ', and its name checked by AI' : ''}.{m.counts.sizeCheck ? ` ${m.counts.sizeCheck} didn’t fit and are drawn from their pads.` : ''}
+              </span>
+            </span>
+            {m.ai && (
+              <span className="card-row" style={{ gap: 6 }}>
+                <AiBadge simulated={m.ai.meta?.simulated} />
+                <MarkWrong
+                  task={ModelCheck.TASK}
+                  meta={m.ai.meta}
+                  inputSummary={`${m.groups.length} footprints`}
+                  modelSaid={m.groups
+                    .filter((g) => g.ai)
+                    .map((g) => `${g.footprint}: ${g.ai.verdict}${g.ai.model ? ` ${short(g.ai.model)}` : ''}`)
+                    .join(' | ')}
+                  uiAction="Used the checked models."
+                  options={['Wrong model', 'Should be drawn from pads', 'Had a right model']}
+                />
+              </span>
+            )}
+          </div>
+        ) : null}
+        {m &&
+          changed.map((g) => (
+            <div key={g.id} className="row">
+              <span className="row-main">
+                <span className="row-title t-subhead">
+                  <b>{g.refs.slice(0, 6).join(' ')}{g.refs.length > 6 ? ` +${g.refs.length - 6}` : ''}</b> <span className="faint">{g.footprint}</span>
+                </span>
+                <span className="row-sub">
+                  {g.used ? `${g.source === 'ai' ? 'AI picked' : g.source === 'size fix' ? 'Size fixed:' : 'Model'} ${short(g.path)}` : 'Drawn from its pads'}
+                  {' · '}
+                  {reasonOf(g) || g.ai?.reason}
+                </span>
+              </span>
+              {g.source === 'ai' && <AiBadge simulated={m.ai?.meta?.simulated} />}
+            </div>
+          ))}
+      </div>
+      {m?.ai?.issues?.length > 0 && <p className="section-foot note">App fixed: {m.ai.issues.join(' ')}</p>}
+      <p className="section-foot">3D models from the KiCad library (CC-BY-SA 4.0). A part without a fitting model is drawn from its pads{board.parts && Object.values(board.parts).some((x) => x.body?.source === 'assembly drawing') ? ' and its outline in the assembly drawing' : ''}.</p>
     </section>
   )
 }

@@ -99,10 +99,20 @@ function dualRow(n, pitch, padX, pw, ph, bodyW, bodyH) {
  */
 export function packageGeometry(part) {
   const g = libraryGeometry(part)
-  if (part.pads?.length && part.loc) {
+  const real = Boolean(part.pads?.length && part.loc)
+  // The KiCad footprint file, when the part names one: its exact land pattern (unless the
+  // board's own pads are known) and its body outline (F.Fab).
+  if (part.fp?.pads?.length && !real) applyFootprintPads(g, part)
+  if (real) {
     applyRealPads(g, part)
     if (g.family === 'generic' || g.family === 'chip2') chipFromRealPads(g, part)
-    // Unknown packages (connectors, modules) get a pin-1 mark wherever the netlist puts pin 1.
+  }
+  // The real body, best source first: the design's assembly drawing, then the footprint's
+  // fabrication outline. Both beat a size guessed from the name or the pad field.
+  const body = part.body ?? fabBody(part)
+  if (body) setBody(g, body, part)
+  if (real || part.fp?.pads?.length) {
+    // Unknown packages (connectors, modules) get a pin-1 mark wherever the pads put pin 1.
     if (g.family === 'generic' && !g.mark && g.pads.some((p) => PIN1.test(String(p.pin ?? '')))) g.mark = { type: 'pin1', x: g.body.cx, y: g.body.cy }
     const fromPins = markFromPins(g, part)
     if (fromPins !== undefined) g.mark = fromPins
@@ -110,6 +120,31 @@ export function packageGeometry(part) {
   g.style = styleFor(g, part)
   g.height = heightFor(g, part)
   return g
+}
+
+/** Body from the footprint's F.Fab outline (KiCad footprints), or null. */
+function fabBody(part) {
+  const f = part.fp?.fab
+  if (!f) return null
+  return { w: f.maxX - f.minX, h: f.maxY - f.minY, cx: (f.minX + f.maxX) / 2, cy: (f.minY + f.maxY) / 2, source: 'footprint' }
+}
+
+function setBody(g, body, part) {
+  g.body = { w: body.w, h: body.h, cx: body.cx, cy: body.cy }
+  g.bodySource = body.source ?? 'footprint'
+  // Re-place the polarity mark on the new body (pins, when named, move it again later).
+  g.mark = markFor(g, part.polarity, refPrefix(part.ref), String(part.footprint ?? ''))
+}
+
+/** Land pattern from the KiCad footprint file (part frame already). */
+function applyFootprintPads(g, part) {
+  g.pads = part.fp.pads.map((p) => ({ ...p }))
+  g.tht = g.pads.some((p) => p.drill)
+  g.fromFootprint = true
+  if (g.family === 'generic') {
+    const e = packageExtent({ ...g, body: { w: 0, h: 0, cx: g.pads[0].x, cy: g.pads[0].y } })
+    g.body = { w: Math.max(0.6, e.w * 0.9), h: Math.max(0.6, e.h * 0.9), cx: e.cx, cy: e.cy }
+  }
 }
 
 /**

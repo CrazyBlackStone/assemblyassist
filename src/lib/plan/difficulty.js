@@ -31,7 +31,7 @@ export const STAGES = [
 const HIDDEN = /QFN|DFN|SON\b|BGA|LGA|LLP|WLCSP|PowerPAD|_EP\b|ThermalVias/i
 
 /** Smallest centre-to-centre distance between pads of similar size (the lead pitch), in mm. */
-function pitchOf(pads) {
+export function pitchOf(pads) {
   const leads = pads.filter((p) => p.pin !== 0 && p.pin !== '0')
   if (leads.length < 3) return null
   // Ignore a big exposed pad: it isn't a lead.

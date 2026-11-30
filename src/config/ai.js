@@ -73,6 +73,18 @@ export const TASKS = {
     maxTokens: 3000,
     temperature: 0.2,
   },
+  // During setup: is each downloaded 3D model the right package? Text only (names and
+  // measured sizes). Whatever it picks is then measured against the pads (no AI) before use.
+  modelCheck: {
+    label: '3D model check',
+    modality: 'language',
+    provider: 'openrouter',
+    model: 'anthropic/claude-haiku-5.5',
+    needs: 'text',
+    timeoutMs: 45000,
+    maxTokens: 2500,
+    temperature: 0,
+  },
 }
 
 /**

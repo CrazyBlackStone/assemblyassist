@@ -72,7 +72,17 @@ Each part is drawn at its real size:
 - **ICs and connectors:** SOIC, TSSOP, QFN, QFP, SOT and the usual connectors.
 - **Unknown packages:** sized from the netlist's pads, or the paste layer's.
 
-Footprints named `Library:Footprint` (KiCad) also load the real KiCad 3D model from the KiCad library (CC-BY-SA 4.0), served by jsDelivr's GitHub mirror. The app first tries the model named like the footprint, then the model the footprint file itself names, with its offset and rotation (many footprints share a model; SOT-223-3_TabPin2 uses SOT-223). The mirror is an older snapshot of the library, so footprints added since then, and non-KiCad names (Altium, Allegro), keep the built-in dimensioned model. Fetching those, and STEP files by LCSC part number, needs the server (see `docs/PLAN.md`).
+Body sizes come from the design itself where it says them, best first:
+1. **The assembly drawing** (Allegro `ASSEMBLY_TOP/BOTTOM`, KiCad `F.Fab/B.Fab`, Altium assembly layers), when it is in the fab zip. Each outline is matched to the part whose pads it surrounds (`src/lib/gerber/assembly.js`).
+2. **The KiCad footprint file** for parts named `Library:Footprint`: its exact land pattern (pads with pin numbers, so pin 1 is exact) and its body outline (`F.Fab`).
+3. The package name, then the pads.
+
+Parts also get the real KiCad 3D model (KiCad library, CC-BY-SA 4.0), checked once per board in Setup (**3D Models**):
+1. The model each footprint file names, with its offset and rotation.
+2. An AI check of the names (claude-haiku-5.5): is it the right package? It may pick another model, but only from a list of models that exist, or ask for the part to be drawn from its pads.
+3. A measured fit, no AI (`src/lib/models/fit.js`): the model must be the part's chip size (an 0603 model on 0402 pads is swapped for the 0402 one), and about the size of the body and pads. A substituted model is turned and moved until its footprint's pads land on the board's pads (pin names decide the half turn). A model that doesn't fit is not used.
+
+The models come from KiCad's GitHub copy of the 3D library (2020, about 6,200 VRML models), read from GitHub's file host. `src/data/kicad-models.json` lists them (`node scripts/kicad-index.mjs` to refresh). The current library on GitLab has STEP files only, so newer packages (USB-C, many FPC connectors) and non-KiCad names are drawn from their pads and outline. A STEP-to-GLB model service on the server would cover those (see `docs/PLAN.md`).
 
 ## AI
 
@@ -84,6 +94,7 @@ All model calls go through one provider layer (`src/lib/ai/provider.js`). Models
 | Spoken replies | gpt-audio-mini, streamed | speech out | n/a | browser voice |
 | Placement check | gemini-3.5-flash-lite | image | low confidence never shows "no problem"; listed issues force "problem"; non-polarized parts can't be "flipped"; solder issues ignored when the check is off | "not checked"; check by eye |
 | Voice assistant | deepseek-v4.1-flash | language | every ref and category must exist; advice must cite a technique-library entry | "say that again" |
+| 3D model check | claude-haiku-5.5 | language | a picked model must exist in the library, and must then fit the pads by measurement; left-out answers keep the downloaded model | downloaded models, still measured |
 | Order suggestion | claude-haiku-5.5 | language | the model defines its own blocks (`BLOCK / WHY / PARTS`); invented parts are dropped, left-out parts added at the end, blocks split by side | current order kept |
 
 The models were chosen by benchmark among cheap, current models, on the app's own prompts. The numbers are in `src/config/ai.js`.

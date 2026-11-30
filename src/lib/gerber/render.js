@@ -40,7 +40,9 @@ export function sortFiles(files) {
     placement: files.find((f) => f.type === 'placement') ?? null,
     bom: files.find((f) => f.type === 'bom') ?? null,
     netlist: files.find((f) => f.type === 'netlist') ?? null,
-    unused: files.filter((f) => !BOARD_LAYERS.has(f.type) && !['placement', 'bom', 'netlist'].includes(f.type)),
+    // Assembly drawings: not drawn, but they outline each part's body (see assembly.js).
+    assembly: files.filter((f) => f.type === 'assembly' && (f.side === 'top' || f.side === 'bottom')),
+    unused: files.filter((f) => !BOARD_LAYERS.has(f.type) && !['placement', 'bom', 'netlist'].includes(f.type) && !(f.type === 'assembly' && f.side)),
   }
 }
 

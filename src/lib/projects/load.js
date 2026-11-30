@@ -1,8 +1,9 @@
-import { loadBoardFromText, BoardFileError } from '../bom/board.js'
+import { loadBoardFromText, BoardFileError, refreshSizes } from '../bom/board.js'
 import { renderTop, fallbackRender, alignToRender } from '../gerber/render.js'
 import { identifyFile } from '../gerber/identify.js'
 import { parseIpc356 } from '../bom/ipc356.js'
 import { fitPastePads } from '../bom/fit.js'
+import { readAssembly, fitBodies } from '../gerber/assembly.js'
 import { isStaleBuild, STALE_MESSAGE } from '../freshImport.js'
 import { newProject, saveProject, projectReducer, workspace } from '../../state/projects.js'
 import { demoBoardText } from '../../data/demoBoard.js'
@@ -56,13 +57,27 @@ export async function rebuild(project, { bomChanged = true } = {}) {
     if (aligned.note) notes.push(aligned.note)
     const fitted = fitPastePads(aligned.board, render.pads)
     notes.push(...fitted.notes)
-    p = projectReducer(p, { type: 'set-render', render, board: fitted.board })
+    const bodies = await bodiesFromAssembly(fitted.board, project.files.assembly)
+    notes.push(...bodies.notes)
+    p = projectReducer(p, { type: 'set-render', render, board: bodies.board })
   } else {
     p = projectReducer(p, { type: 'set-render', render: board.hasLocations ? fallbackRender(p.board) : null })
   }
   if (cpl && !board.hasLocations) errors.cpl = 'No positions matched the BOM.'
   notes.push(...board.warnings.filter((w) => !notes.includes(w)))
   return { project: p, errors, notes }
+}
+
+/** Part bodies from the assembly drawing, when the upload has one (sizes refreshed to match). */
+async function bodiesFromAssembly(board, assembly) {
+  if (!assembly?.length) return { board, notes: [] }
+  try {
+    const fitted = fitBodies(board, await readAssembly(assembly))
+    if (fitted.matched) refreshSizes(fitted.board.parts)
+    return fitted
+  } catch {
+    return { board, notes: ['Could not read the assembly drawing; part sizes come from pads and names.'] }
+  }
 }
 
 const demoGerbers = import.meta.glob('../../data/demo/gerbers/*', { query: '?raw', import: 'default', eager: true })
@@ -77,6 +92,7 @@ export function assignFiles(current, sorted, target) {
   if (sorted.netlist) files.netlist = { name: sorted.netlist.name, text: sorted.netlist.text }
   if (sorted.placement && (target === 'cpl' || !files.cpl)) files.cpl = { name: sorted.placement.name, text: sorted.placement.text }
   if (sorted.bom && (target === 'bom' || !files.bom)) files.bom = { name: sorted.bom.name, text: sorted.bom.text }
+  if (sorted.gerbers.length) files.assembly = (sorted.assembly ?? []).map((f) => ({ name: f.name, text: f.text, type: f.type, side: f.side }))
   files.unused = sorted.unused.map((f) => ({ name: f.name, type: f.type }))
   return files
 }

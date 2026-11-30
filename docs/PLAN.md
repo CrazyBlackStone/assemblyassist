@@ -15,6 +15,8 @@ Workspace (projects) → Setup (files, options, phone, order) → Build (rail ·
 | IPC-356 netlist pads | `src/lib/bom/ipc356.js` |
 | Package geometry, sizes, heights, IPC-7351 names | `src/lib/bom/packages.js` |
 | 3D board (three.js), zoom, KiCad models | `src/components/BoardView3D.jsx` |
+| Body outlines from the assembly drawing | `src/lib/gerber/assembly.js` |
+| KiCad footprints and models, measured fit, setup check | `src/lib/models/`, `src/lib/ai/tasks/modelCheck.js` |
 | BOM/CPL parsing, polarity rules | `src/lib/bom/` |
 | Order: categories, drag and drop | `src/lib/plan/plan.js`, `src/components/BomList.jsx` |
 | Camera panel, calibration, check and review overlays | `src/components/CameraPanel.jsx`, `src/lib/verify/` |
@@ -42,7 +44,9 @@ Workspace (projects) → Setup (files, options, phone, order) → Build (rail ·
 - **Stale pages after a deploy** (`src/lib/freshImport.js`). On-demand code is loaded right after start, a stale page reloads once, and Setup explains instead of "failed to fetch dynamically imported module".
 - **Front and back.** Each category belongs to one side; the build does one side, then asks you to flip the board. The back goes first only when it has nothing but low SMD parts and the front has something tall. Camera calibration is kept per side.
 - **Files are identified by content.** Tools name layers differently (Allegro `TOP.art`, Altium `.GTL`, KiCad `-F_Cu.gbr`), so headers come first and names second.
-- **3D sizes come from data, not guesses.** Package names are parsed (EIA codes, IPC-7351, KiCad names) and heights come from datasheet tables. Unknown packages use the netlist's real pads.
+- **3D sizes come from data, not guesses.** Body outlines come from the assembly drawing when the fab zip has one, else from the KiCad footprint file (`F.Fab`), else from the package name (EIA codes, IPC-7351, KiCad names); heights come from datasheet tables. Without any of these, a part is no longer drawn as a 1206: a KiCad name brings its footprint's land pattern.
+- **3D models are measured before use** (`src/lib/models/`). Setup decides each part's model once: the footprint's own model, an AI name check that can only choose existing models, then a fit check by measurement (chip size, body and pad size, pads lined up for substituted models). Parts that fail are drawn from their pads.
+- **Netlist pin names** such as A12 (USB-C) are no longer read as the layer number, which had dropped the bottom-side SMD pads of USB-C connectors.
 - **Telling sizes apart.** Every screen shows one size description (`sizeInfo` in `packages.js`): the EIA code whatever the footprint is called (metric, IPC-7351), the body dimensions, and whether it was read from the pads. Values that come in more than one size get a warning in panel 1, the board's chip sizes are drawn to scale, and the placement check is told the expected size in pixels and may answer `wrong_size`.
 - **Real pads, three sources.** In order: the IPC-D-356 netlist (pads and pin numbers), the Gerber paste layer (pads without pin numbers, matched by expected land pattern in `src/lib/bom/fit.js`), then the package library. Paste pads also fix a placement rotation that is a quarter turn off. Setup asks for the netlist, by part name, when some packages are unknown.
 - **One view for both panels.** `src/lib/view.js` maps board coordinates to the screen from the 3D camera's heading and the side; panel 1's close-up uses the same mapping, so the part points the same way in both, also after rotating or turning the board over.
@@ -61,13 +65,14 @@ What exists and what a browser can use:
 
 | Source | What | Browser can fetch? |
 | --- | --- | --- |
-| KiCad 3D library (gitlab.com/kicad/libraries/kicad-packages3D) | STEP for every standard footprint, named like the footprint | No: GitLab sends no CORS header. Needs a server. |
-| KiCad GitHub mirror via jsDelivr | Older snapshot, STEP and VRML (.wrl) | **Yes** (CORS allowed). Used now for `Library:Footprint` names. |
+| KiCad 3D library (gitlab.com/kicad/libraries/kicad-packages3D) | STEP only (no VRML since KiCad 6), named like the footprint | Its API sends CORS headers, but STEP needs a converter. |
+| KiCad footprint library (GitLab API) | Current footprint files | **Yes**. Fallback for footprints newer than the GitHub copy. |
+| KiCad GitHub copy via raw.githubusercontent.com | 2020 snapshot: about 6,200 VRML models and their footprints | **Yes** (CORS allowed). Used now. jsDelivr refuses this repository (over its 50 MB limit). |
 | LCSC / EasyEDA component API | 3D model (OBJ and STEP) by LCSC part number, e.g. from a JLCPCB BOM | No CORS: needs the EC2 server as a go-between. Unofficial API. |
 | Manufacturer sites (Hirose, Molex, TI …) | Exact STEP per part number | Usually behind a login; manual download. |
 | SnapEDA, Ultra Librarian, SamacSys (Mouser / DigiKey) | STEP by part number | Account and licence terms; API keys for automation. |
 
-STEP is a CAD format; showing it in a browser needs OpenCASCADE compiled to WebAssembly (`occt-import-js`, about 7 MB), so the app uses VRML from the KiCad mirror for now. Every model falls back to the built-in dimensioned model when nothing is found.
+STEP is a CAD format; showing it in a browser needs OpenCASCADE compiled to WebAssembly (`occt-import-js`, about 7 MB), so the app uses VRML from the KiCad copy for now. Every part without a fitting model is drawn from its pads and body outline.
 
 ## Backend (EC2)
 

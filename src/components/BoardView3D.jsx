@@ -5,6 +5,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { VRMLLoader } from 'three/examples/jsm/loaders/VRMLLoader.js'
 import { packageGeometry, packageExtent, toBoard, markerOutside } from '../lib/bom/packages.js'
+import { RAW_3D, kicadName, fetchModel, fetchFootprint, parseKicadMod, loadModelIndex, findModel } from '../lib/models/kicad.js'
 import { STATUS } from '../state/projects.js'
 import { Icon } from './ui.jsx'
 
@@ -220,79 +221,77 @@ function buildModel(part, g) {
   return { model, markMats }
 }
 
-// Real 3D models from the KiCad library (CC-BY-SA 4.0), for footprints named "Library:Footprint".
-// jsDelivr serves the GitHub mirror with CORS. VRML units are 0.1 inch.
-const KICAD_3D = 'https://cdn.jsdelivr.net/gh/KiCad/kicad-packages3D@master'
-const vrmlCache = new Map()
-const KICAD_FP = 'https://cdn.jsdelivr.net/gh/KiCad/kicad-footprints@master'
-
-/** The 3D model a KiCad footprint file names, with its offset (mm), scale and rotation. */
-async function modelRef(lib, name) {
-  try {
-    const res = await fetch(`${KICAD_FP}/${lib}.pretty/${name}.kicad_mod`)
-    if (!res.ok) return null
-    const text = await res.text()
-    const block = /\(model\s+"?([^"\s)]+)"?([\s\S]*?)\n\s{2}\)/.exec(text) ?? /\(model\s+"?([^"\s)]+)"?([\s\S]*)$/.exec(text)
-    if (!block) return null
-    const xyz = (key) => {
-      const m = new RegExp(`\\(${key}\\s*\\(xyz\\s+([-\\d.e]+)\\s+([-\\d.e]+)\\s+([-\\d.e]+)`).exec(block[2])
-      return m ? m.slice(1, 4).map(Number) : null
-    }
-    // KiCad 5 files give the offset in inches as (at (xyz …)); later ones in mm as (offset …).
-    const at = xyz('at')
-    return {
-      path: block[1].replace(/^\$\{[A-Z0-9_]+\}\//, '').replace(/\.(step|stp|wrl)$/i, '.wrl'),
-      offset: xyz('offset') ?? (at ? at.map((v) => v * 25.4) : [0, 0, 0]),
-      scale: xyz('scale') ?? [1, 1, 1],
-      rotate: xyz('rotate') ?? [0, 0, 0],
-    }
-  } catch {
-    return null
+// Real 3D models from the KiCad library (CC-BY-SA 4.0): see src/lib/models/kicad.js for where
+// they come from. Setup decides each part's model and measures it against the pads
+// (project.models); the view places it with its footprint's transform, then the turn and shift
+// the fit check worked out. Parts whose model didn't fit keep the model built from their pads.
+const sceneCache = new Map() // model path -> Promise<THREE.Group | null>
+function loadScene(path) {
+  if (!sceneCache.has(path)) {
+    sceneCache.set(
+      path,
+      fetchModel(path).then((text) => {
+        if (!text) return null
+        try {
+          return new VRMLLoader().parse(text, `${RAW_3D}/${path.split('/')[0]}/`)
+        } catch {
+          return null
+        }
+      }),
+    )
   }
+  return sceneCache.get(path)
 }
 
-const loadVrml = (url) => new Promise((resolve) => new VRMLLoader().load(url, (scene) => resolve(scene), undefined, () => resolve(null)))
+const IDENTITY = { offset: [0, 0, 0], scale: [1, 1, 1], rotate: [0, 0, 0] }
 
-/**
- * KiCad library 3D model for a `Library:Footprint` name (CC-BY-SA 4.0, via jsDelivr's mirror):
- * first the model named like the footprint, then the model the footprint file itself names
- * (many share one, e.g. SOT-223-3_TabPin2 uses SOT-223.wrl). Null when neither exists.
- */
-function kicadModel(footprint) {
-  const m = /^([A-Za-z0-9_.-]+):([A-Za-z0-9_.,+-]+)$/.exec(String(footprint ?? '').trim())
-  if (!m) return null
-  const [, lib, name] = m
-  const key = `${lib}:${name}`
-  if (!vrmlCache.has(key)) {
-    vrmlCache.set(
+/** A KiCad model in the part frame. VRML units are 0.1 inch; KiCad turns models by -x, -y, -z in Z·Y·X order. */
+async function kicadModel(decision) {
+  const scene = await loadScene(decision.path)
+  if (!scene) return null
+  const t = decision.transform ?? IDENTITY
+  const inner = scene.clone(true)
+  inner.scale.set(2.54 * t.scale[0], 2.54 * t.scale[1], 2.54 * t.scale[2])
+  inner.rotation.set((-t.rotate[0] * Math.PI) / 180, (-t.rotate[1] * Math.PI) / 180, (-t.rotate[2] * Math.PI) / 180, 'ZYX')
+  inner.position.set(t.offset[0], t.offset[1], t.offset[2])
+  const holder = new THREE.Group()
+  holder.add(inner)
+  const a = decision.adjust
+  if (a) {
+    holder.rotation.z = ((a.rot ?? 0) * Math.PI) / 180
+    holder.position.set(a.dx ?? 0, a.dy ?? 0, 0)
+  }
+  holder.userData.shared = true
+  holder.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = true
+      o.receiveShadow = true
+    }
+  })
+  return holder
+}
+
+/** Before setup has checked the models (older projects): the model the footprint names, unchecked. */
+const byName = new Map()
+function decisionByName(footprint) {
+  const kn = kicadName(footprint)
+  if (!kn) return null
+  const key = `${kn.lib}:${kn.name}`
+  if (!byName.has(key)) {
+    byName.set(
       key,
       (async () => {
-        let scene = await loadVrml(`${KICAD_3D}/${lib}.3dshapes/${name}.wrl`)
-        let ref = null
-        if (!scene) {
-          ref = await modelRef(lib, name)
-          if (ref) scene = await loadVrml(`${KICAD_3D}/${ref.path}`)
-        }
-        if (!scene) return null
-        // VRML units are 0.1 inch; the footprint may also move, scale or turn the model.
-        const holder = new THREE.Group()
-        scene.scale.set(2.54 * (ref?.scale[0] ?? 1), 2.54 * (ref?.scale[1] ?? 1), 2.54 * (ref?.scale[2] ?? 1))
-        if (ref) {
-          scene.rotation.set((-ref.rotate[0] * Math.PI) / 180, (-ref.rotate[1] * Math.PI) / 180, (-ref.rotate[2] * Math.PI) / 180, 'ZYX')
-          scene.position.set(ref.offset[0], ref.offset[1], ref.offset[2])
-        }
-        holder.add(scene)
-        holder.traverse((o) => {
-          if (o.isMesh) {
-            o.castShadow = true
-            o.receiveShadow = true
-          }
-        })
-        return holder
+        const index = await loadModelIndex()
+        const text = await fetchFootprint(kn.lib, kn.name)
+        const fp = text ? parseKicadMod(text) : null
+        const own = fp?.model && findModel(index, fp.model.path)
+        if (own) return { path: own, transform: fp.model }
+        const direct = findModel(index, `${kn.lib}.3dshapes/${kn.name}.wrl`)
+        return direct ? { path: direct } : null
       })(),
     )
   }
-  return vrmlCache.get(key)
+  return byName.get(key)
 }
 
 async function svgTexture(svg, vb, maxPx, renderer) {
@@ -389,7 +388,7 @@ export default function BoardView3D({ project, side = 'top', highlightRef = null
 
   const { board, render } = project
   const vb = render.viewBox
-  const boardKey = `${board.id}:${vb.join(',')}:${render.svg?.length ?? 0}:${render.svgBottom?.length ?? 0}`
+  const boardKey = `${board.id}:${vb.join(',')}:${render.svg?.length ?? 0}:${render.svgBottom?.length ?? 0}:${project.models?.checkedAt ?? 0}`
 
   // ---------- renderer, camera, controls, loop ----------
   useEffect(() => {
@@ -576,13 +575,13 @@ export default function BoardView3D({ project, side = 'top', highlightRef = null
       group.add(place)
       const entry = { place, model, ring, ringMat, markMats, target, g, ex, r, loc: p.loc, side: p.loc.side, hover: hoverFor(ex, g), landing: null }
       e.parts.set(p.ref, entry)
-      // Swap in the KiCad library model when there is one; keep the built model otherwise.
-      kicadModel(p.footprint)?.then((scene) => {
-        if (!scene || cancelled) return
-        const clone = scene.clone(true)
-        clone.userData.shared = true
+      // Swap in the KiCad library model when setup found one that fits; keep the built model otherwise.
+      const decision = project.models?.byRef?.[p.ref]
+      const pending = decision ? (decision.status === 'kicad' && decision.path ? kicadModel(decision) : null) : decisionByName(p.footprint)?.then((d) => (d ? kicadModel(d) : null))
+      pending?.then((holder) => {
+        if (!holder || cancelled) return
         entry.model.clear()
-        entry.model.add(clone)
+        entry.model.add(holder)
         entry.markMats = []
         entry.real3d = true
       })

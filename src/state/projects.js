@@ -141,10 +141,13 @@ export function projectReducer(p0, action) {
       return { ...p, files: { ...p.files, ...action.files } }
     case 'load-board': {
       const plan = defaultPlan(action.board)
-      return { ...p, board: action.board, plan, status: {}, history: [], verifications: {}, current: sequenceOf(plan)[0] ?? null }
+      return { ...p, board: action.board, plan, status: {}, history: [], verifications: {}, models: null, current: sequenceOf(plan)[0] ?? null }
     }
     case 'set-render':
-      return { ...p, render: action.render, board: action.board ?? p.board }
+      return { ...p, render: action.render, board: action.board ?? p.board, models: action.board ? null : p.models }
+    case 'set-models':
+      // 3D models checked during setup (src/lib/models/prepare.js); the board gains footprint pads.
+      return { ...p, board: action.board ?? p.board, models: action.models }
     case 'setting':
       return { ...p, settings: { ...p.settings, [action.key]: action.value } }
     case 'set-plan': {
