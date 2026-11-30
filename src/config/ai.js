@@ -32,13 +32,14 @@ export const hasProvider = (p) => (PROXY_URL ? !PROXY_PROVIDERS.length || PROXY_
 
 /**
  * Model per call, chosen by benchmark on the app's own prompts (Nov 2026, OpenRouter):
- *  - verify: gemini-2.5-flash caught every reversed part and passed every correct one in
- *    calibrated crops (12/12, ~1.1 s, ~$0.0004 a check). gemini-2.5-flash-lite is the cheaper
- *    fallback (11/12, ~0.6 s, ~$0.0001); its miss said "can't tell", not "fine".
- *  - assistant: gemini-2.5-flash-lite: right action every time (8/8), ~0.45 s, ~$0.00014.
- *  - orderPlan: gemini-2.5-flash-lite: valid plan that follows the difficulty order every
- *    time (3/3), ~1.2 s, ~$0.0003. (llama-3.3-70b took 7–20 s; glm-5.3-flash needs
- *    reasoning on, ~4 s, and was valid 2/3.)
+ *  - verify: gemini-3.5-flash-lite caught every reversed part and passed every correct one in
+ *    calibrated crops (12/12, ~1.2 s, ~$0.0006 a check).
+ *  - assistant: deepseek-v4.1-flash: right action every time (12/12), ~0.8 s, ~$0.00014.
+ *  - orderPlan: claude-haiku-5.5. On a 73-part board: no invented or missing parts, hard ICs
+ *    first, tall parts last, ~9 s, ~$0.002 a plan. gemini-3.5-flash-lite was faster but
+ *    listed the back-side parts twice in 2 of 3 plans. (The app keeps a part named on its
+ *    own where it is named, so repeats don't reach the list.) The order task is text only,
+ *    so Haiku's inputs (text, image, file) don't limit it.
  * A task may add `reasoning` (OpenRouter's reasoning setting), e.g. { effort: 'low' }.
  */
 export const TASKS = {
@@ -46,7 +47,7 @@ export const TASKS = {
     label: 'Placement check',
     modality: 'image',
     provider: 'openrouter',
-    model: 'google/gemini-2.5-flash',
+    model: 'google/gemini-3.5-flash-lite',
     needs: 'image',
     timeoutMs: 40000,
     maxTokens: 500,
@@ -56,7 +57,7 @@ export const TASKS = {
     label: 'Voice assistant',
     modality: 'language',
     provider: 'openrouter',
-    model: 'google/gemini-2.5-flash-lite',
+    model: 'deepseek/deepseek-v4.1-flash',
     needs: 'text',
     timeoutMs: 20000,
     maxTokens: 500,
@@ -66,10 +67,10 @@ export const TASKS = {
     label: 'Order suggestion',
     modality: 'language',
     provider: 'openrouter',
-    model: 'google/gemini-2.5-flash-lite',
+    model: 'anthropic/claude-haiku-5.5',
     needs: 'text',
     timeoutMs: 45000,
-    maxTokens: 1500,
+    maxTokens: 3000,
     temperature: 0.2,
   },
 }
