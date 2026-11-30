@@ -111,7 +111,7 @@ export async function callModel({ task, messages, signal, simulate }) {
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders(cfg.provider) },
-        body: JSON.stringify({ model: cfg.model, messages, max_tokens: cfg.maxTokens, temperature: cfg.temperature, ...PROVIDERS[cfg.provider].extraBody }),
+        body: JSON.stringify({ model: cfg.model, messages, max_tokens: cfg.maxTokens, temperature: cfg.temperature, ...(cfg.reasoning ? { reasoning: cfg.reasoning } : {}), ...PROVIDERS[cfg.provider].extraBody }),
       },
       { timeoutMs: cfg.timeoutMs, signal },
     )

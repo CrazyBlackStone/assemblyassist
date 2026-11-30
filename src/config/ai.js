@@ -30,13 +30,23 @@ export const PROVIDERS = {
 
 export const hasProvider = (p) => (PROXY_URL ? !PROXY_PROVIDERS.length || PROXY_PROVIDERS.includes(p) : Boolean(KEYS[p]))
 
-/** Model per call. Swap these when the course announces its models. */
+/**
+ * Model per call, chosen by benchmark on the app's own prompts (Nov 2026, OpenRouter):
+ *  - verify: gemini-2.5-flash caught every reversed part and passed every correct one in
+ *    calibrated crops (12/12, ~1.1 s, ~$0.0004 a check). gemini-2.5-flash-lite is the cheaper
+ *    fallback (11/12, ~0.6 s, ~$0.0001); its miss said "can't tell", not "fine".
+ *  - assistant: gemini-2.5-flash-lite: right action every time (8/8), ~0.45 s, ~$0.00014.
+ *  - orderPlan: gemini-2.5-flash-lite: valid plan that follows the difficulty order every
+ *    time (3/3), ~1.2 s, ~$0.0003. (llama-3.3-70b took 7–20 s; glm-5.3-flash needs
+ *    reasoning on, ~4 s, and was valid 2/3.)
+ * A task may add `reasoning` (OpenRouter's reasoning setting), e.g. { effort: 'low' }.
+ */
 export const TASKS = {
   verify: {
     label: 'Placement check',
     modality: 'image',
     provider: 'openrouter',
-    model: 'google/gemma-3-27b-it',
+    model: 'google/gemini-2.5-flash',
     needs: 'image',
     timeoutMs: 40000,
     maxTokens: 500,
@@ -46,7 +56,7 @@ export const TASKS = {
     label: 'Voice assistant',
     modality: 'language',
     provider: 'openrouter',
-    model: 'meta-llama/llama-3.3-70b-instruct',
+    model: 'google/gemini-2.5-flash-lite',
     needs: 'text',
     timeoutMs: 20000,
     maxTokens: 500,
@@ -56,7 +66,7 @@ export const TASKS = {
     label: 'Order suggestion',
     modality: 'language',
     provider: 'openrouter',
-    model: 'meta-llama/llama-3.3-70b-instruct',
+    model: 'google/gemini-2.5-flash-lite',
     needs: 'text',
     timeoutMs: 45000,
     maxTokens: 1500,
