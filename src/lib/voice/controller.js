@@ -81,8 +81,10 @@ export function execute(cmd) {
       dispatch({ type: 'jump', ref: cmd.ref })
       return `${describe(project.get(), cmd.ref)}.`
     case 'move-next': {
-      dispatch({ type: 'move-next', refs: cmd.refs })
-      return `${cmd.refs.map(sayRef).join(', ')} next.`
+      const refs = cmd.refs.filter((r) => !p.status[r] && r !== p.current)
+      if (!refs.length) return cmd.label ? `No ${cmd.label.toLowerCase()} left on this side.` : 'Already placed.'
+      dispatch({ type: 'move-next', refs })
+      return cmd.label ? `${cmd.label} next: ${refs.length} part${refs.length > 1 ? 's' : ''}.` : `${refs.map(sayRef).join(', ')} next.`
     }
     case 'category-next': {
       const cat = p.plan.categories.find((c) => c.id === cmd.categoryId)

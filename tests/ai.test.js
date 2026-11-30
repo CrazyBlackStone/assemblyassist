@@ -53,8 +53,10 @@ describe('assistant', () => {
     expect(Assistant.validate({ action: 'category_next', category: 'Widgets' }, project).data.action).toBe('none')
   })
   it('matches categories by name and keeps only real library sources', () => {
-    const { data } = Assistant.validate({ action: 'category_next', category: 'capacitors', say: 'ok', sources: ['braid-bridge', 'made-up'] }, project)
-    expect(data.categoryId).toBe(project.plan.categories.find((c) => c.name === 'Capacitors').id)
+    const { data } = Assistant.validate({ action: 'category_next', category: 'large parts', say: 'ok', sources: ['braid-bridge', 'made-up'] }, project)
+    expect(data.categoryId).toBe(project.plan.categories.find((c) => c.name === 'Large parts').id)
+    // "Small parts" is on both sides: the current part (C9) is on the back.
+    expect(Assistant.validate({ action: 'category_next', category: 'Small parts', say: 'ok' }, project).data.categoryId).toBe('cat_bottom_small')
     expect(data.sources).toEqual(['braid-bridge'])
   })
   it('prompt carries the board state and library', () => {

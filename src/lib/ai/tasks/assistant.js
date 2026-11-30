@@ -67,7 +67,10 @@ export function validate(value, p) {
   if (!ref && refs.length && ['goto', 'where'].includes(action)) ref = refs[0]
   if (action === 'move_next' && !refs.length && ref) refs = [ref]
   const catName = String(value.category ?? '').trim().toLowerCase()
-  const category = p.plan.categories.find((c) => c.name.toLowerCase() === catName || c.id === value.category) ?? null
+  // The same stage can exist on both sides ("Small parts"): prefer the current part's side.
+  const side = p.board.parts[p.current]?.loc?.side === 'bottom' ? 'bottom' : 'top'
+  const named = p.plan.categories.filter((c) => c.name.toLowerCase() === catName || c.id === value.category)
+  const category = named.find((c) => (c.side ?? 'top') === side) ?? named[0] ?? null
   if (action === 'category_next' && !category) {
     fixes.push(`Category "${value.category}" not found.`)
     action = 'none'

@@ -144,7 +144,8 @@ describe('front and back', () => {
   })
   it('swaps sides and keeps categories on one side', () => {
     const plan = swapSides(board, defaultPlan(board))
-    expect(sequenceOf(plan)[0]).toBe('C1')
+    // Front first now; the USB-C connector (fine pitch) goes before the 0603.
+    expect(sequenceOf(plan).slice(0, 2)).toEqual(['J1', 'C1'])
     const { plan: p2, issues } = validatePlan(board, [{ name: 'All', refs: ['C1', 'R1', 'J1', 'R2'] }], 'ai')
     expect(p2.categories.map((c) => c.side)).toEqual(['bottom', 'top'])
     expect(issues.join(' ')).toMatch(/Split/)

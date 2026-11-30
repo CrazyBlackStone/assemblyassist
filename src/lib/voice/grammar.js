@@ -1,3 +1,4 @@
+import { refPrefix } from '../bom/refs.js'
 // Turn a transcript into a command. Deterministic (no model): fast, free, and
 // every answer it triggers comes from the user's board data.
 
@@ -115,6 +116,19 @@ const FILLER = new Set(['next', 'done', 'placed', 'finished', 'ok', 'okay', 'got
 
 const has = (t, ...words) => words.some((w) => new RegExp(`\\b${w}\\b`).test(t))
 
+// Part types people name out loud ("do the LEDs next"), matched by reference prefix.
+const PART_TYPES = [
+  ['Capacitors', /\b(caps?|capacitors?)\b/, (p, pre) => ['C', 'CP'].includes(pre)],
+  ['Resistors', /\bresistors?\b/, (p, pre) => ['R', 'RN'].includes(pre)],
+  ['LEDs', /\bl ?e ?ds?\b|\bleds?\b/, (p, pre) => pre === 'LED' || (pre === 'D' && /LED/i.test(p.footprint))],
+  ['Diodes', /\bdiodes?\b/, (p, pre) => pre === 'D' && !/LED/i.test(p.footprint)],
+  ['Inductors', /\binductors?\b/, (p, pre) => ['L', 'FB'].includes(pre)],
+  ['Chips', /\b(chips?|ics?)\b/, (p, pre) => ['U', 'IC'].includes(pre)],
+  ['Transistors', /\btransistors?\b/, (p, pre) => pre === 'Q'],
+  ['Connectors', /\b(connectors?|headers?)\b/, (p, pre) => ['J', 'P', 'CN', 'CON'].includes(pre)],
+  ['Switches', /\bswitch(es)?\b/, (p, pre) => pre === 'SW'],
+]
+
 /**
  * Simple, fast commands. Anything this does not recognise goes to the language model.
  * @returns {{type: string, ref?: string, refs?: string[], groups?: object[], categoryId?: string}}
@@ -158,15 +172,22 @@ export function parseCommand(transcript, board, plan = null, current = null) {
       c.name
         .toLowerCase()
         .split(/[^a-z]+/)
-        .filter((w) => w.length >= 3 && w !== 'and')
+        .filter((w) => w.length >= 3 && !['and', 'the', 'part', 'parts'].includes(w))
         .some((w) => new RegExp(`\\b${w.replace(/s$/, '')}s?\\b`).test(t)),
     )
     if (cats.length === 1) return { type: 'category-next', categoryId: cats[0].id }
-    // The same category on both sides ("Capacitors" front and back): the current part's side.
+    // The same category on both sides ("Small parts" front and back): the current part's side.
+    const side = current && board?.parts[current]?.loc?.side === 'bottom' ? 'bottom' : 'top'
     if (cats.length > 1 && new Set(cats.map((c) => c.name)).size === 1) {
-      const side = current && board?.parts[current]?.loc?.side === 'bottom' ? 'bottom' : 'top'
       const pick = cats.find((c) => (c.side ?? 'top') === side) ?? cats[0]
       return { type: 'category-next', categoryId: pick.id }
+    }
+    // A part type ("capacitors next"): those parts on this side, in their current order.
+    const type = PART_TYPES.find(([, re]) => re.test(t))
+    if (type) {
+      const seq = plan.categories.filter((c) => (c.side ?? 'top') === side).flatMap((c) => c.refs)
+      const refs = seq.filter((r) => type[2](board.parts[r], refPrefix(r)))
+      if (refs.length) return { type: 'move-next', refs, label: type[0] }
     }
   }
   if (ref && has(t, 'next', 'after this', 'then')) return { type: 'move-next', refs: [ref] }

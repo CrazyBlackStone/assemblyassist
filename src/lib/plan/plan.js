@@ -1,21 +1,11 @@
-import { refPrefix, compareRefs } from '../bom/refs.js'
+import { compareRefs } from '../bom/refs.js'
 import { packageGeometry } from '../bom/packages.js'
+import { placementProfile, STAGES } from './difficulty.js'
 
 // The build order: categories of parts, each draggable as a unit, parts draggable within
-// and between them. The default comes from fixed rules (never labeled AI).
-
-const RULES = [
-  { id: 'chips', name: 'Chips', reason: 'Fine-pitch parts first, while nothing tall is in the way.', test: (p) => ['U', 'IC'].includes(refPrefix(p.ref)) },
-  { id: 'transistors', name: 'Transistors', reason: 'Small three-pin parts next to the chips.', test: (p) => refPrefix(p.ref) === 'Q' },
-  { id: 'capacitors', name: 'Capacitors', reason: 'Low, flat parts, grouped by value.', test: (p) => ['C', 'CP'].includes(refPrefix(p.ref)) },
-  { id: 'resistors', name: 'Resistors', reason: 'Low, flat parts, grouped by value.', test: (p) => ['R', 'RN'].includes(refPrefix(p.ref)) },
-  { id: 'inductors', name: 'Inductors', reason: 'Larger passives after the small ones.', test: (p) => ['L', 'FB'].includes(refPrefix(p.ref)) },
-  { id: 'diodes', name: 'Diodes & LEDs', reason: 'Polarized parts together for one orientation pass.', test: (p) => ['D', 'LED'].includes(refPrefix(p.ref)) },
-  { id: 'connectors', name: 'Connectors', reason: 'Tall through-hole parts last.', test: (p) => ['J', 'P', 'CN', 'CON', 'USB'].includes(refPrefix(p.ref)) || /PinHeader|Conn/i.test(p.footprint), priority: true },
-  { id: 'other', name: 'Other', reason: 'Switches and the rest before the connectors.', test: () => true },
-]
-// "Other" is matched last but placed before connectors.
-const ORDER = ['chips', 'transistors', 'capacitors', 'resistors', 'inductors', 'diodes', 'other', 'connectors']
+// and between them. The default comes from fixed rules (never labeled AI): placement
+// difficulty, not part type. Hardest and largest first, small parts smallest first, tall and
+// through-hole last; each side on its own.
 
 /** Sort refs so identical parts (same value group) stay together, in board group order. */
 export function orderWithinCategory(board, refs) {
@@ -54,20 +44,25 @@ export function defaultSideOrder(board) {
 
 export function defaultPlan(board) {
   const sides = defaultSideOrder(board)
+  const groupIndex = new Map(board.groups.map((g, i) => [g.id, i]))
   const categories = []
   for (const side of sides) {
-    const buckets = new Map(RULES.map((r) => [r.id, []]))
-    for (const group of board.groups) {
-      for (const ref of group.refs) {
-        if (sideOf(board, ref) !== side) continue
-        const part = board.parts[ref]
-        const rule = RULES.find((r) => r.priority && r.test(part)) ?? RULES.find((r) => r.test(part))
-        buckets.get(rule.id).push(ref)
+    const refs = board.groups.flatMap((g) => g.refs).filter((r) => sideOf(board, r) === side)
+    const prof = new Map(refs.map((r) => [r, placementProfile(board.parts[r])]))
+    for (const stage of STAGES) {
+      const inStage = refs.filter((r) => prof.get(r).stage === stage.id)
+      if (!inStage.length) continue
+      // Keep each value group together (one reel at a time), ranked by its hardest part.
+      const groups = new Map()
+      for (const r of inStage) {
+        const gid = board.parts[r].group
+        if (!groups.has(gid)) groups.set(gid, [])
+        groups.get(gid).push(r)
       }
+      const ranked = [...groups.entries()].map(([gid, rs]) => ({ gid, rs: [...rs].sort(compareRefs), score: Math.max(...rs.map((r) => prof.get(r).score)) }))
+      ranked.sort((a, b) => b.score - a.score || groupIndex.get(a.gid) - groupIndex.get(b.gid))
+      categories.push({ id: `cat_${side}_${stage.id}`, name: stage.name, reason: stage.reason, refs: ranked.flatMap((x) => x.rs), side })
     }
-    ORDER.map((id) => RULES.find((r) => r.id === id))
-      .filter((r) => buckets.get(r.id).length)
-      .forEach((r) => categories.push({ id: `cat_${side}_${r.id}`, name: r.name, reason: r.reason, refs: orderWithinCategory(board, buckets.get(r.id)), side }))
   }
   return { source: 'default', sides, categories }
 }

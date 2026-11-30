@@ -25,10 +25,14 @@ describe('voice grammar', () => {
   })
   it('chooses what to place next', () => {
     expect(cmd('C8 next')).toEqual({ type: 'move-next', refs: ['C8'] })
-    expect(cmd('do the LEDs next').type).toBe('category-next')
-    // "Capacitors" exists on both sides: the current part's side wins.
-    expect(parseCommand('capacitors next', board, plan, 'C9').categoryId).toBe('cat_bottom_capacitors')
-    expect(parseCommand('capacitors next', board, plan, 'U1').categoryId).toBe('cat_top_capacitors')
+    // Part types move those parts (on the current side) right after the current one.
+    expect(parseCommand('do the LEDs next', board, plan, 'U1')).toEqual({ type: 'move-next', refs: ['D1', 'D2'], label: 'LEDs' })
+    expect(parseCommand('capacitors next', board, plan, 'C9').refs).toEqual(['C9', 'C10'])
+    expect(parseCommand('capacitors next', board, plan, 'U1').refs).toContain('C3')
+    // Stages by name; "Small parts" exists on both sides: the current part's side wins.
+    expect(parseCommand('large parts next', board, plan, 'C3').categoryId).toBe('cat_top_large')
+    expect(parseCommand('small parts next', board, plan, 'C9').categoryId).toBe('cat_bottom_small')
+    expect(parseCommand('small parts next', board, plan, 'U1').categoryId).toBe('cat_top_small')
     expect(cmd('go to U2')).toEqual({ type: 'jump', ref: 'U2' })
   })
   it('controls the board view and sides', () => {

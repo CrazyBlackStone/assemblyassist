@@ -27,6 +27,14 @@ Workspace (projects) → Setup (files, options, phone, order) → Build (rail ·
 - **No AI settings in the app.** Models and keys are set in code and build environment only.
 - **Look: minimal glass.** Apple's way of thinking rather than Apple's paint. Panels and controls are translucent glass (blur, specular rim) in greys over a neutral field. Actions use one ink colour (near-black, or white in Dark). Colour is kept for meaning: green good, red problem, amber pin-1/polarity and warnings. The board and camera supply the rest. Type is San Francisco (Inter where SF isn't available) on Apple's type scale. Light by default; Dark and Auto in the workspace. `prefers-reduced-transparency` makes the glass nearly opaque. Styles: `src/styles.css`; appearance: `src/lib/theme.js`.
 - **Screenshots by era.** `docs/screenshots/<n>-<name>/` holds each version's screenshots and its walkthrough; a new look gets a new folder, never an overwrite.
+- **Order by difficulty, not part type** (`src/lib/plan/difficulty.js`). Measured from each part's pads:
+  - **Fine pitch & hidden pads:** QFN or BGA, pitch of 0.65 mm or less, through-hole rows of 1 mm or less, and USB-C.
+  - **Large parts:** 5 or more pins, or 10 mm² or more.
+  - **Small parts:** smallest first.
+  - **Tall & through-hole:** last.
+
+  Value groups stay together inside a stage (one reel at a time). The AI suggestion gets the same measured facts and principle. "Capacitors next" still works by voice: it moves those parts, on the current side, right after the current one.
+- **Stale pages after a deploy** (`src/lib/freshImport.js`). On-demand code is loaded right after start, a stale page reloads once, and Setup explains instead of "failed to fetch dynamically imported module".
 - **Front and back.** Each category belongs to one side; the build does one side, then asks you to flip the board. The back goes first only when it has nothing but low SMD parts and the front has something tall. Camera calibration is kept per side.
 - **Files are identified by content.** Tools name layers differently (Allegro `TOP.art`, Altium `.GTL`, KiCad `-F_Cu.gbr`), so headers come first and names second.
 - **3D sizes come from data, not guesses.** Package names are parsed (EIA codes, IPC-7351, KiCad names) and heights come from datasheet tables. Unknown packages use the netlist's real pads.

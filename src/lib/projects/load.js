@@ -3,6 +3,7 @@ import { renderTop, fallbackRender, alignToRender } from '../gerber/render.js'
 import { identifyFile } from '../gerber/identify.js'
 import { parseIpc356 } from '../bom/ipc356.js'
 import { fitPastePads } from '../bom/fit.js'
+import { isStaleBuild, STALE_MESSAGE } from '../freshImport.js'
 import { newProject, saveProject, projectReducer, workspace } from '../../state/projects.js'
 import { demoBoardText } from '../../data/demoBoard.js'
 
@@ -47,7 +48,7 @@ export async function rebuild(project, { bomChanged = true } = {}) {
     try {
       render = await renderTop(gerbers)
     } catch (e) {
-      errors.gerber = e.message
+      errors.gerber = isStaleBuild(e) ? STALE_MESSAGE : e.message
     }
   }
   if (render) {

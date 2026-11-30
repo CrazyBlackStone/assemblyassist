@@ -6,6 +6,7 @@ import { pairing, pairUrl, startHost } from '../lib/pairing/pairing.js'
 import { collectFiles, sortFiles } from '../lib/gerber/render.js'
 import { LAYER_LABEL } from '../lib/gerber/identify.js'
 import { rebuild, assignFiles } from '../lib/projects/load.js'
+import { isStaleBuild, STALE_MESSAGE } from '../lib/freshImport.js'
 import { defaultPlan } from '../lib/plan/plan.js'
 import * as OrderPlan from '../lib/ai/tasks/orderPlan.js'
 import { useAiTask } from '../lib/ai/useAiTask.js'
@@ -84,6 +85,8 @@ export function Setup({ navigate }) {
       await saveProject(next)
       setErrors(errs)
       setNotes(ns)
+    } catch (e) {
+      setErrors({ [key]: isStaleBuild(e) ? STALE_MESSAGE : `Could not read the files: ${e.message}` })
     } finally {
       setBusy(null)
     }
@@ -368,7 +371,7 @@ function OrderSection({ p, picked, onPick }) {
         </button>
       </div>
       <p className="section-foot" style={{ marginTop: -2 }}>
-        Tap a part to see it on the board. Drag parts, or whole categories by their name.
+        Hardest and largest parts first, small parts smallest first, tall and through-hole parts last. Tap a part to see it on the board; drag parts or whole groups to change the order.
       </p>
       {ai.status === 'error' && <div className="err-text" style={{ padding: '0 16px' }}>Suggestion failed: {ai.error}</div>}
       {ai.status === 'done' && (

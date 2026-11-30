@@ -23,7 +23,14 @@ npm test
 ## Screens
 
 - **Workspace**: your projects, each with a board thumbnail and progress. Projects are stored in the browser (IndexedDB). The Light / Dark / Auto switch sets the appearance.
-- **Setup**: drop the fabrication zip (or loose files) from any EDA tool, plus the CPL, an optional BOM and the IPC-D-356 netlist (recommended when some parts have unknown packages; the row says which); turn the soldering check off for solder paste; choose camera and microphone; pair the phone by QR code; drag the BOM into the order you want (front and back are ordered separately), or ask for a suggested order. Tapping a part in the list turns the preview to its side and zooms to it.
+- **Setup**: drop the fabrication zip (or loose files) from any EDA tool, plus the CPL, an optional BOM and the IPC-D-356 netlist (recommended when some parts have unknown packages; the row says which); turn the soldering check off for solder paste; choose camera and microphone; pair the phone by QR code; drag the BOM into the order you want (front and back are ordered separately), or ask for a suggested order.
+- **Build order**: by placement difficulty, not part type, measured from each part's pads:
+  1. Fine pitch & hidden pads: QFN, BGA, pitch of 0.65 mm or less, USB-C.
+  2. Large parts: 5 or more pins, or 10 mm² or more.
+  3. Small parts: smallest first, same values together.
+  4. Tall & through-hole: last.
+
+  The back goes first when it has only small parts. Tapping a part in the list turns the preview to its side and zooms to it.
 - **Build**:
   - **Left rail**: the build order as ref des. Tap it to open the full list, where parts and whole categories can be dragged.
   - **Panel 1**: the current part:
@@ -40,7 +47,7 @@ npm test
 
 Keyboard (works with a USB foot pedal): `Space` placed · `S` skip · `Z` back · `K` check · `Y` confirm · hold `T` to talk.
 
-Voice: *next, skip, back, C8 next, capacitors next, go to U2, where is C8, zoom in, zoom on C8, show the back, do the back first, check, looks good, review*. Anything else, such as *"do the resistors before the LEDs"* or *"how do I fix a bridge?"*, goes to the language model, which can only act on parts and categories that exist on the board.
+Voice: *next, skip, back, C8 next, capacitors next, large parts next, go to U2, where is C8, zoom in, zoom on C8, show the back, do the back first, check, looks good, review*. Anything else, such as *"do the resistors before the LEDs"* or *"how do I fix a bridge?"*, goes to the language model, which can only act on parts and categories that exist on the board.
 
 ## Supported files
 
