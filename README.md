@@ -65,7 +65,7 @@ Each part is drawn at its real size:
 - **ICs and connectors:** SOIC, TSSOP, QFN, QFP, SOT and the usual connectors.
 - **Unknown packages:** sized from the netlist's pads, or the paste layer's.
 
-Footprints named `Library:Footprint` (KiCad) also load the real KiCad 3D model from the KiCad library (CC-BY-SA 4.0), served by jsDelivr. When there's no match, the built-in dimensioned model stays.
+Footprints named `Library:Footprint` (KiCad) also load the real KiCad 3D model from the KiCad library (CC-BY-SA 4.0), served by jsDelivr's GitHub mirror. The app first tries the model named like the footprint, then the model the footprint file itself names, with its offset and rotation (many footprints share a model; SOT-223-3_TabPin2 uses SOT-223). The mirror is an older snapshot of the library, so footprints added since then, and non-KiCad names (Altium, Allegro), keep the built-in dimensioned model. Fetching those, and STEP files by LCSC part number, needs the server (see `docs/PLAN.md`).
 
 ## AI
 

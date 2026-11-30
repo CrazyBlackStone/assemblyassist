@@ -224,27 +224,75 @@ function buildModel(part, g) {
 // jsDelivr serves the GitHub mirror with CORS. VRML units are 0.1 inch.
 const KICAD_3D = 'https://cdn.jsdelivr.net/gh/KiCad/kicad-packages3D@master'
 const vrmlCache = new Map()
+const KICAD_FP = 'https://cdn.jsdelivr.net/gh/KiCad/kicad-footprints@master'
+
+/** The 3D model a KiCad footprint file names, with its offset (mm), scale and rotation. */
+async function modelRef(lib, name) {
+  try {
+    const res = await fetch(`${KICAD_FP}/${lib}.pretty/${name}.kicad_mod`)
+    if (!res.ok) return null
+    const text = await res.text()
+    const block = /\(model\s+"?([^"\s)]+)"?([\s\S]*?)\n\s{2}\)/.exec(text) ?? /\(model\s+"?([^"\s)]+)"?([\s\S]*)$/.exec(text)
+    if (!block) return null
+    const xyz = (key) => {
+      const m = new RegExp(`\\(${key}\\s*\\(xyz\\s+([-\\d.e]+)\\s+([-\\d.e]+)\\s+([-\\d.e]+)`).exec(block[2])
+      return m ? m.slice(1, 4).map(Number) : null
+    }
+    // KiCad 5 files give the offset in inches as (at (xyz …)); later ones in mm as (offset …).
+    const at = xyz('at')
+    return {
+      path: block[1].replace(/^\$\{[A-Z0-9_]+\}\//, '').replace(/\.(step|stp|wrl)$/i, '.wrl'),
+      offset: xyz('offset') ?? (at ? at.map((v) => v * 25.4) : [0, 0, 0]),
+      scale: xyz('scale') ?? [1, 1, 1],
+      rotate: xyz('rotate') ?? [0, 0, 0],
+    }
+  } catch {
+    return null
+  }
+}
+
+const loadVrml = (url) => new Promise((resolve) => new VRMLLoader().load(url, (scene) => resolve(scene), undefined, () => resolve(null)))
+
+/**
+ * KiCad library 3D model for a `Library:Footprint` name (CC-BY-SA 4.0, via jsDelivr's mirror):
+ * first the model named like the footprint, then the model the footprint file itself names
+ * (many share one, e.g. SOT-223-3_TabPin2 uses SOT-223.wrl). Null when neither exists.
+ */
 function kicadModel(footprint) {
   const m = /^([A-Za-z0-9_.-]+):([A-Za-z0-9_.,+-]+)$/.exec(String(footprint ?? '').trim())
   if (!m) return null
-  const url = `${KICAD_3D}/${m[1]}.3dshapes/${m[2]}.wrl`
-  if (!vrmlCache.has(url)) {
+  const [, lib, name] = m
+  const key = `${lib}:${name}`
+  if (!vrmlCache.has(key)) {
     vrmlCache.set(
-      url,
-      new Promise((resolve) => new VRMLLoader().load(url, (scene) => resolve(scene), undefined, () => resolve(null))).then((scene) => {
+      key,
+      (async () => {
+        let scene = await loadVrml(`${KICAD_3D}/${lib}.3dshapes/${name}.wrl`)
+        let ref = null
+        if (!scene) {
+          ref = await modelRef(lib, name)
+          if (ref) scene = await loadVrml(`${KICAD_3D}/${ref.path}`)
+        }
         if (!scene) return null
-        scene.scale.setScalar(2.54)
-        scene.traverse((o) => {
+        // VRML units are 0.1 inch; the footprint may also move, scale or turn the model.
+        const holder = new THREE.Group()
+        scene.scale.set(2.54 * (ref?.scale[0] ?? 1), 2.54 * (ref?.scale[1] ?? 1), 2.54 * (ref?.scale[2] ?? 1))
+        if (ref) {
+          scene.rotation.set((-ref.rotate[0] * Math.PI) / 180, (-ref.rotate[1] * Math.PI) / 180, (-ref.rotate[2] * Math.PI) / 180, 'ZYX')
+          scene.position.set(ref.offset[0], ref.offset[1], ref.offset[2])
+        }
+        holder.add(scene)
+        holder.traverse((o) => {
           if (o.isMesh) {
             o.castShadow = true
             o.receiveShadow = true
           }
         })
-        return scene
-      }),
+        return holder
+      })(),
     )
   }
-  return vrmlCache.get(url)
+  return vrmlCache.get(key)
 }
 
 async function svgTexture(svg, vb, maxPx, renderer) {
