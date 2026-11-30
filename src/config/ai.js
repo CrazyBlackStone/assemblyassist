@@ -20,13 +20,15 @@ export const KEYS = {
 
 /** Optional proxy: requests go to `${PROXY_URL}/${provider}/...` without an Authorization header. */
 export const PROXY_URL = (env.VITE_AI_PROXY_URL || '').replace(/\/$/, '')
+/** Which providers the proxy has keys for (comma list). Unset = every provider. */
+export const PROXY_PROVIDERS = (env.VITE_AI_PROXY_PROVIDERS || '').split(',').map((s) => s.trim()).filter(Boolean)
 
 export const PROVIDERS = {
   openrouter: { label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', extraBody: { usage: { include: true } } },
   openai: { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', extraBody: {} },
 }
 
-export const hasProvider = (p) => Boolean(PROXY_URL || KEYS[p])
+export const hasProvider = (p) => (PROXY_URL ? !PROXY_PROVIDERS.length || PROXY_PROVIDERS.includes(p) : Boolean(KEYS[p]))
 
 /** Model per call. Swap these when the course announces its models. */
 export const TASKS = {
@@ -34,7 +36,7 @@ export const TASKS = {
     label: 'Placement check',
     modality: 'image',
     provider: 'openrouter',
-    model: 'google/gemma-3-27b-it:free',
+    model: 'google/gemma-3-27b-it',
     needs: 'image',
     timeoutMs: 40000,
     maxTokens: 500,
@@ -44,7 +46,7 @@ export const TASKS = {
     label: 'Voice assistant',
     modality: 'language',
     provider: 'openrouter',
-    model: 'meta-llama/llama-3.3-70b-instruct:free',
+    model: 'meta-llama/llama-3.3-70b-instruct',
     needs: 'text',
     timeoutMs: 20000,
     maxTokens: 500,
@@ -54,7 +56,7 @@ export const TASKS = {
     label: 'Order suggestion',
     modality: 'language',
     provider: 'openrouter',
-    model: 'meta-llama/llama-3.3-70b-instruct:free',
+    model: 'meta-llama/llama-3.3-70b-instruct',
     needs: 'text',
     timeoutMs: 45000,
     maxTokens: 1500,
@@ -98,4 +100,6 @@ export const PAIRING = {
   peerPort: Number(env.VITE_PEER_PORT || 443),
   peerPath: env.VITE_PEER_PATH || '/',
   iceServers: iceServers(),
+  /** Optional URL returning {"iceServers": [...]} with short-lived TURN credentials (e.g. the EC2 server's /turn). */
+  iceUrl: env.VITE_ICE_URL || '',
 }

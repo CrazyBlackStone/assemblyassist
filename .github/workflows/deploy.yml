@@ -28,12 +28,14 @@ jobs:
       - run: npm test
       - run: npm run build
         env:
-          # Repository secrets (Settings -> Secrets and variables -> Actions). Empty = simulated AI.
-          VITE_OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          VITE_OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          VITE_AI_PROXY_URL: ${{ secrets.AI_PROXY_URL }}
-          VITE_ICE_SERVERS: ${{ secrets.ICE_SERVERS }}
-          VITE_PEER_HOST: ${{ secrets.PEER_HOST }}
+          # The EC2 server adds the API keys itself, so no key is built into the public site.
+          # These are addresses, not secrets (they end up in the site's JavaScript anyway).
+          VITE_AI_PROXY_URL: https://77-112-195-185.sslip.io/ai
+          VITE_AI_PROXY_PROVIDERS: openrouter
+          VITE_PEER_HOST: 77-112-195-185.sslip.io
+          VITE_PEER_PORT: '443'
+          VITE_PEER_PATH: /pair
+          VITE_ICE_URL: https://77-112-195-185.sslip.io/turn
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request'
         with:

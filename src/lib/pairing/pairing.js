@@ -3,11 +3,11 @@ import { createStore } from '../store.js'
 import { PAIRING } from '../../config/ai.js'
 
 // Phone <-> laptop link over WebRTC (PeerJS).
-//  - Signaling: PeerJS public cloud by default, or your own PeerServer (e.g. on EC2) via Settings.
+//  - Signaling: PeerJS public cloud by default, or our own PeerServer (VITE_PEER_HOST, on EC2).
 //  - Media: the phone calls the laptop with its camera stream.
 //  - Data: transcripts (phone mic -> laptop), full-resolution stills on request.
-// If campus Wi-Fi blocks direct connections, add a TURN server (e.g. coturn on EC2) under
-// Settings -> ICE servers. No code change needed.
+// If campus Wi-Fi blocks direct connections, the TURN relay on EC2 carries the stream; its
+// short-lived credentials come from VITE_ICE_URL (the server's /turn) and are refreshed hourly.
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const PREFIX = 'assemblyassist-'
@@ -26,8 +26,33 @@ function newCode() {
   return Array.from(bytes, (b) => ALPHABET[b % ALPHABET.length]).join('')
 }
 
+// One config object shared with PeerJS: it reads it each time it opens a connection, so
+// replacing iceServers here applies to the next connection without recreating the peer.
+const iceConfig = { iceServers: PAIRING.iceServers }
+let iceFetchedAt = 0
+
+/** Fetch TURN credentials (if a URL is configured); keeps the static list on any failure. */
+export async function refreshIce({ url = PAIRING.iceUrl, maxAgeMs = 60 * 60 * 1000, timeoutMs = 4000, fetchFn = globalThis.fetch } = {}) {
+  if (!url || Date.now() - iceFetchedAt < maxAgeMs) return iceConfig.iceServers
+  try {
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+    const res = await fetchFn(url, { signal: ctrl.signal })
+    clearTimeout(timer)
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const servers = (await res.json())?.iceServers
+    if (!Array.isArray(servers) || !servers.length) throw new Error('no iceServers')
+    iceConfig.iceServers = [...servers, ...PAIRING.iceServers.filter((s) => !servers.some((x) => String(x.urls) === String(s.urls)))]
+    iceFetchedAt = Date.now()
+  } catch (e) {
+    console.warn(`TURN credentials unavailable (${e.message}); using STUN only.`)
+  }
+  return iceConfig.iceServers
+}
+
 function peerOptions() {
-  const opts = { config: { iceServers: PAIRING.iceServers }, debug: 1 }
+  refreshIce()
+  const opts = { config: iceConfig, debug: 1 }
   if (PAIRING.peerHost) Object.assign(opts, { host: PAIRING.peerHost, port: PAIRING.peerPort, path: PAIRING.peerPath, secure: PAIRING.peerPort !== 80 })
   return opts
 }

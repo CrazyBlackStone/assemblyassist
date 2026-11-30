@@ -56,15 +56,26 @@ What exists and what a browser can use:
 
 STEP is a CAD format; showing it in a browser needs OpenCASCADE compiled to WebAssembly (`occt-import-js`, about 7 MB), so the app uses VRML from the KiCad mirror for now. Every model falls back to the built-in dimensioned model when nothing is found.
 
-## Backend (EC2), when needed
+## Backend (EC2)
 
-1. A key proxy for `VITE_AI_PROXY_URL`, so no key ships to the browser. The same server could fetch STEP models from the current KiCad library and LCSC by part number.
-2. A TURN relay (coturn) if campus Wi-Fi blocks WebRTC.
+Live at `https://77-112-195-185.sslip.io` (us-east-2, t4g.small). Server files are in `/opt/aa-server` (README there); secrets are in `/etc/aa-server/secrets.env`.
+
+| Route | What |
+| --- | --- |
+| `/ai/openrouter/…` | Key proxy: chat completions and the model list only. OpenAI is not configured. |
+| `/pair` | PeerJS pairing server. |
+| `/turn` | Short-lived TURN credentials for coturn: 3478 UDP/TCP, 5349 TLS. |
+| `/admin` | Status, logs, exec and deploy, with a bearer token (same power as SSH with sudo). |
+| `/health` | Health check. |
+
+Still to do:
+1. A real hostname, so the admin token can be stored for Claude. An `sslip.io` name is an IP address, and no credential can be attached to it.
+2. A model service: STEP from the current KiCad library and LCSC by part number, converted to GLB for the 3D view.
 3. Login, cloud sync of projects, and the instructor view.
 
 ## Needed from the team
 
-1. The course's models and budget, to set in `src/config/ai.js` (`TASKS`, `STT`, `PRICE_TABLE`).
+1. The course's models and budget, to set in `src/config/ai.js` (`TASKS`, `STT`, `PRICE_TABLE`). The free OpenRouter models we started with were withdrawn; the paid versions cost well under a tenth of a cent per call.
 2. Keys as repository secrets, with a spending limit.
 3. A review of `src/data/techniques.json`, which is all draft.
 4. 10–20 single-component photos for `test-set/`.

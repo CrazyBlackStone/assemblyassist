@@ -80,15 +80,17 @@ All model calls go through one provider layer (`src/lib/ai/provider.js`). Models
 
 Every AI result carries an **AI** badge (**SIM** when simulated) and a thumbs-down that writes to the failure log. Timeouts, errors, unreadable answers and app corrections are logged automatically. The cost chip in the top bar is always visible, and opens the cost breakdown and failure log with JSON/CSV export.
 
-### Keys
+### Keys and the server
 
-Keys are build-time environment variables (`.env.example` lists them):
-- **Local development**: put them in `.env.local`.
-- **GitHub Pages**: add repository secrets `OPENROUTER_API_KEY` (and optionally `OPENAI_API_KEY` for speech-to-text) under Settings → Secrets and variables → Actions; the deploy workflow passes them into the build.
+The live site uses our EC2 server (`https://77-112-195-185.sslip.io`):
+- **AI:** calls go through `/ai/openrouter/…`, and the server adds the OpenRouter key. No key is built into the public site.
+- **Pairing:** the phone pairs through the server's PeerJS server at `/pair`. The TURN relay's short-lived credentials come from `/turn`.
 
-With no key, AI calls run in simulated mode and speech uses the browser recognizer.
+The settings are in `.github/workflows/deploy.yml`. They are addresses, not secrets.
 
-**Warning:** a key built into a public static site can be read by anyone who opens it. Set a spending limit on the key, or point `VITE_AI_PROXY_URL` at a small server (for example on the EC2 backend) that adds the key itself, so no key ships to the browser.
+For local development, either use the same settings (see `.env.example`) or put your own keys in `.env.local`. With no key and no proxy, AI calls run in simulated mode and speech uses the browser recognizer.
+
+The OpenRouter key lives only on the server (`/etc/aa-server/secrets.env`). Set a spending limit on it in OpenRouter, because anyone who finds the proxy URL can make calls on it. The proxy only allows chat and model-list requests.
 
 ### Verification crops
 

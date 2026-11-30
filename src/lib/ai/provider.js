@@ -21,7 +21,10 @@ export const baseUrl = (provider) => (PROXY_URL ? `${PROXY_URL}/${provider}` : P
 
 export function authHeaders(provider) {
   const h = {}
-  if (!PROXY_URL) h.Authorization = `Bearer ${KEYS[provider]}`
+  // Through the proxy, send only plain headers: it adds the key, and its CORS rules allow
+  // Content-Type and Authorization only. OpenRouter's attribution headers are optional.
+  if (PROXY_URL) return h
+  h.Authorization = `Bearer ${KEYS[provider]}`
   if (provider === 'openrouter' && typeof window !== 'undefined') {
     h['HTTP-Referer'] = window.location.origin
     h['X-Title'] = 'Assembly Assist'
