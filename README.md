@@ -78,11 +78,13 @@ Body sizes come from the design itself where it says them, best first:
 3. The package name, then the pads.
 
 Parts also get the real KiCad 3D model (KiCad library, CC-BY-SA 4.0), checked once per board in Setup (**3D Models**):
-1. The model each footprint file names, with its offset and rotation.
+1. The model each footprint file names, with its offset and rotation. For footprints from other tools, the standard model for the package, without AI: chip parts by size and kind (`C0402`, `CAPC1005X55N` and `0402_C` are all `C_0402_1005Metric`), tantalums by case, and SOT, SOD, SMA/B/C, SOIC, TSSOP, MSOP, QFN, DFN/SON, QFP, crystals, pin headers and Espressif modules by name (`src/lib/models/candidates.js`).
 2. An AI check of the names (claude-haiku-5.5): is it the right package? It may pick another model, but only from a list of models that exist, or ask for the part to be drawn from its pads.
 3. A measured fit, no AI (`src/lib/models/fit.js`): the model must be the part's chip size (an 0603 model on 0402 pads is swapped for the 0402 one), and about the size of the body and pads. A substituted model is turned and moved until its footprint's pads land on the board's pads (pin names decide the half turn). A model that doesn't fit is not used.
 
-The models come from KiCad's GitHub copy of the 3D library (2020, about 6,200 VRML models), read from GitHub's file host. `src/data/kicad-models.json` lists them (`node scripts/kicad-index.mjs` to refresh). The current library on GitLab has STEP files only, so newer packages (USB-C, many FPC connectors) and non-KiCad names are drawn from their pads and outline. A STEP-to-GLB model service on the server would cover those (see `docs/PLAN.md`).
+RF modules (ESP32 WROOM/WROVER/MINI, ESP-12) without a model are drawn as a module: their datasheet size, a metal can over the pins and the antenna end past the side without pads.
+
+The models come from KiCad's GitHub copy of the 3D library (2020, about 6,200 VRML models), through jsDelivr, with GitHub's file host as the fallback (it limits bursts, so downloads are spaced and retried). A small reader for KiCad's VRML layout builds one mesh per material, so large models don't freeze the page. `src/data/kicad-models.json` lists them (`node scripts/kicad-index.mjs` to refresh). The current library on GitLab has STEP files only, so newer packages (USB-C, many FPC connectors) and non-KiCad names are drawn from their pads and outline. A STEP-to-GLB model service on the server would cover those (see `docs/PLAN.md`).
 
 ## AI
 

@@ -169,7 +169,7 @@ export function Setup({ navigate }) {
               {p.render && (
                 <div className="preview">
                   <Suspense fallback={<div className="empty-cam"><div className="spinner" /></div>}>
-                    <BoardView3D project={{ ...p, current: null }} side={previewSide} highlightRef={picked?.ref ?? null} focusRef={picked} compact onFlip={null} />
+                    <BoardView3D project={{ ...p, current: null }} side={previewSide} highlightRef={picked?.ref ?? null} focusRef={picked} compact onFlip={null} modelsPending={!modelsCurrent(p.models, p.board)} />
                   </Suspense>
                 </div>
               )}
@@ -350,13 +350,16 @@ function PhonePair() {
  */
 function ModelsSection({ p }) {
   const [run, setRun] = useState({ status: 'idle', step: null, error: null })
-  const started = useRef(null)
+  const runs = useRef(0)
   const board = p.board
   const current = modelsCurrent(p.models, board)
 
+  // Each run is numbered; only the latest one may change the status or save its result, so a
+  // board that changes mid-check (a file added) starts a fresh check instead of waiting forever.
   const check = async () => {
-    const id = board.id
-    started.current = id
+    const b = board
+    const id = ++runs.current
+    const mine = () => runs.current === id
     setRun({ status: 'loading', step: 'Starting', error: null })
     try {
       const index = await loadModelIndex()
@@ -372,19 +375,19 @@ function ModelsSection({ p }) {
         })
         return r.ok ? { data: r.data, issues: r.issues, meta: r.meta } : null
       }
-      const res = await prepareModels(board, { aiCheck, onStep: (step) => started.current === id && setRun((r) => ({ ...r, step })) })
-      if (project.get()?.board?.id !== id) return // the board changed meanwhile
-      dispatch({ type: 'set-models', board: res.board, models: res.models })
+      const res = await prepareModels(b, { aiCheck, onStep: (step) => mine() && setRun((r) => ({ ...r, step })) })
+      if (!mine()) return
+      if (project.get()?.board === b) dispatch({ type: 'set-models', board: res.board, models: res.models })
       setRun({ status: 'idle', step: null, error: null })
     } catch (e) {
-      setRun({ status: 'error', step: null, error: e.message })
+      if (mine()) setRun({ status: 'error', step: null, error: e.message })
     }
   }
 
   useEffect(() => {
-    if (!current && started.current !== board.id && run.status !== 'loading') check()
+    if (!current) check()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [board.id, current])
+  }, [board, current])
 
   const m = current ? p.models : null
   const changed = (m?.groups ?? []).filter((g) => g.source === 'ai' || g.source === 'size fix' || g.used < g.refs.length)
@@ -430,7 +433,15 @@ function ModelsSection({ p }) {
                 {m.counts.kicad} KiCad model{m.counts.kicad === 1 ? '' : 's'} · {m.counts.generated} drawn from pads
               </span>
               <span className="row-sub">
-                Each model was measured against its part’s pads{m.ai ? ', and its name checked by AI' : ''}.{m.counts.sizeCheck ? ` ${m.counts.sizeCheck} didn’t fit and are drawn from their pads.` : ''}
+                Each model was measured against its part’s pads{m.ai ? ', and its name checked by AI' : ''}.
+                {m.counts.generated > 0 &&
+                  ` Drawn from pads: ${[
+                    m.counts.noModel && `${m.counts.noModel} with no KiCad model`,
+                    m.counts.sizeCheck && `${m.counts.sizeCheck} that didn’t fit their model`,
+                    m.counts.download && `${m.counts.download} whose model didn’t download (Check Again)`,
+                  ]
+                    .filter(Boolean)
+                    .join(', ')}.`}
               </span>
             </span>
             {m.ai && (

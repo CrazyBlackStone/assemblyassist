@@ -92,6 +92,44 @@ function dualRow(n, pitch, padX, pw, ph, bodyW, bodyH) {
   return { body: { w: bodyW, h: bodyH }, pads }
 }
 
+// RF modules by name: body width (across the pin columns), length (with the antenna) and
+// height, from the makers' datasheets. U variants have an antenna connector instead of a PCB
+// antenna, so they are shorter.
+const MODULES = [
+  [/ESP32-(S3-)?WROOM-(1|2|32[DE]?)U/i, 18, 19.2, 3.2],
+  [/ESP32-S3-WROOM-[12]|ESP32-WROOM-32[DE]?|ESP32-S2-WROOM/i, 18, 25.5, 3.1],
+  [/ESP32-WROVER/i, 18, 31.4, 3.3],
+  [/ESP32-C3-WROOM-02|ESP-WROOM-02/i, 18, 20, 3.2],
+  [/ESP-12[EFS]?(?![0-9])/i, 16, 24, 3.0],
+  [/ESP32-S[23]-MINI-1(?!U)/i, 15.4, 20.5, 2.4],
+  [/ESP32-C[36]-MINI-1(?!U)/i, 13.2, 16.6, 2.4],
+]
+const MODULE_WORDS = /ESP32|ESP8266|ESP-\d|WROOM|WROVER|RF_Module|(^|[^A-Z])MODULE|NINA-|RFM9\d|XBEE/i
+
+/** { w, l, h } for a known module, { generic: true } for another module, else null. */
+export function moduleSpec(part) {
+  const text = `${shortFootprint(part.footprint)} ${part.footprint ?? ''} ${part.value ?? ''}`
+  const known = MODULES.find(([re]) => re.test(text))
+  if (known) return { w: known[1], l: known[2], h: known[3] }
+  return ['U', 'IC', 'M', 'MOD'].includes(refPrefix(part.ref)) && MODULE_WORDS.test(text) ? { generic: true } : null
+}
+
+/**
+ * A known module's body placed on its pads: centred across the pin columns, starting at the
+ * end with the most pads, the antenna end reaching past the side that has no pads.
+ */
+function moduleBody(g, spec) {
+  const e = packageExtent({ ...g, body: { w: 0, h: 0, cx: g.pads[0].x, cy: g.pads[0].y } })
+  const acrossX = Math.abs(e.w - spec.w) <= Math.abs(e.h - spec.w)
+  const [lo, hi] = acrossX ? [e.minY, e.maxY] : [e.minX, e.maxX]
+  const near = (v) => g.pads.filter((p) => Math.abs((acrossX ? p.y : p.x) - v) < 2).length
+  // More pads at the low end: the body starts there and the antenna sticks out past the high end.
+  const start = near(lo) >= near(hi) ? lo : hi
+  const end = start === lo ? lo + spec.l : hi - spec.l
+  const mid = (start + end) / 2
+  return acrossX ? { w: spec.w, h: spec.l, cx: e.cx, cy: mid, source: 'module datasheet' } : { w: spec.l, h: spec.w, cx: mid, cy: e.cy, source: 'module datasheet' }
+}
+
 /**
  * Geometry for a part: library footprint by package name, replaced by the real pads when a
  * netlist provides them, plus a body height and a model style for the 3D view.
@@ -109,7 +147,8 @@ export function packageGeometry(part) {
   }
   // The real body, best source first: the design's assembly drawing, then the footprint's
   // fabrication outline. Both beat a size guessed from the name or the pad field.
-  const body = part.body ?? fabBody(part)
+  const mod = moduleSpec(part)
+  const body = part.body ?? fabBody(part) ?? (mod?.l && g.pads.length > 2 && (real || part.fp?.pads?.length) ? moduleBody(g, mod) : mod?.l ? { w: mod.w, h: mod.l, cx: 0, cy: 0, source: 'module datasheet' } : null)
   if (body) setBody(g, body, part)
   if (real || part.fp?.pads?.length) {
     // Unknown packages (connectors, modules) get a pin-1 mark wherever the pads put pin 1.
@@ -117,9 +156,27 @@ export function packageGeometry(part) {
     const fromPins = markFromPins(g, part)
     if (fromPins !== undefined) g.mark = fromPins
   }
-  g.style = styleFor(g, part)
-  g.height = heightFor(g, part)
+  g.style = mod ? 'module' : styleFor(g, part)
+  g.height = mod?.h ?? (mod ? 3.1 : heightFor(g, part))
+  if (mod) g.shield = shieldOf(g)
   return g
+}
+
+/** The metal can of a module: the part of the body over its pads (the rest is the antenna). */
+function shieldOf(g) {
+  const b = g.body
+  const e = g.pads.length ? packageExtent({ ...g, body: { w: 0, h: 0, cx: g.pads[0].x, cy: g.pads[0].y } }) : null
+  const box = { minX: b.cx - b.w / 2, maxX: b.cx + b.w / 2, minY: b.cy - b.h / 2, maxY: b.cy + b.h / 2 }
+  if (e && e.w > 1 && e.h > 1) {
+    box.minX = Math.max(box.minX, e.minX)
+    box.maxX = Math.min(box.maxX, e.maxX)
+    box.minY = Math.max(box.minY, e.minY)
+    box.maxY = Math.min(box.maxY, e.maxY)
+  }
+  const inset = 0.5
+  const w = Math.max(0.5, box.maxX - box.minX - 2 * inset)
+  const h = Math.max(0.5, box.maxY - box.minY - 2 * inset)
+  return { w, h, cx: (box.minX + box.maxX) / 2, cy: (box.minY + box.maxY) / 2 }
 }
 
 /** Body from the footprint's F.Fab outline (KiCad footprints), or null. */
@@ -294,7 +351,8 @@ function libraryGeometry({ ref, footprint, polarity }) {
   const radial = /CP_Radial_D([\d.]+)mm_P([\d.]+)mm/i.exec(fp) ?? (/\bRB([\d.]+)-([\d.]+)/i.exec(fp) ? [null, /\bRB([\d.]+)-([\d.]+)/i.exec(fp)[2], /\bRB([\d.]+)-([\d.]+)/i.exec(fp)[1]] : null)
   const tantCase = /(?:Case|Tant\w*)[_ -]?([RSATBUCWVDYXE])\b/i.exec(fp)
   const soic = /(?:SOIC|SO|TSSOP|MSOP|SSOP)-?(\d+)(?:_([\d.]+)x([\d.]+)mm)?(?:.*_P([\d.]+)mm)?/i.exec(fp)
-  const qfn = /(?:QFN|DFN)-?(\d+)(?:.*?_([\d.]+)x([\d.]+)mm)?/i.exec(fp)
+  const son = /(?:^|[^A-Z])(?:[UVWX]?DFN|[VWUT]?SON)-?(\d+)(?:.*?_([\d.]+)x([\d.]+)mm)?/i.exec(fp)
+  const qfn = /(?:QFN)-?(\d+)(?:.*?_([\d.]+)x([\d.]+)mm)?/i.exec(fp)
   const eia = /EIA-(\d{2})(\d{2})/i.exec(fp)
 
   const thtPads = (P, d) => [{ ...rect(0, 0, d + 0.8, d + 0.8, 1), drill: d }, { ...rect(P, 0, d + 0.8, d + 0.8, 2, 'circle'), drill: d }]
@@ -367,6 +425,15 @@ function libraryGeometry({ ref, footprint, polarity }) {
     const pitch = Number(soic[4] ?? (/TSSOP|MSOP|SSOP/i.test(fp) ? 0.65 : 1.27))
     const padX = bodyW / 2 + (pitch >= 1 ? 0.75 : 0.6)
     g = { family: 'soic', ...dualRow(n, pitch, padX, pitch >= 1 ? 1.55 : 1.2, pitch * 0.47, bodyW, bodyL) }
+  } else if (son) {
+    // DFN / SON: pins on two sides, an exposed pad under the middle.
+    const n = Number(son[1])
+    const [a, b] = [Number(son[2] ?? 3), Number(son[3] ?? son[2] ?? 3)]
+    const pitch = Number(/_P([\d.]+)mm/i.exec(fp)?.[1] ?? 0.5)
+    const [bw, bl] = [Math.min(a, b), Math.max(a, b)]
+    const per = Math.floor(n / 2)
+    const rows = dualRow(per * 2, pitch, bw / 2 - 0.2, 0.6, pitch * 0.55, bw, bl)
+    g = { family: 'qfn', ...rows, pads: [...rows.pads, rect(0, 0, bw * 0.45, Math.min(bl * 0.8, per * pitch * 0.9), 0)] }
   } else if (qfn) {
     const n = Number(qfn[1])
     const s = Number(qfn[2] ?? 4)
@@ -405,6 +472,11 @@ function libraryGeometry({ ref, footprint, polarity }) {
   } else if (/CP_Elec_([\d.]+)x([\d.]+)/i.test(fp)) {
     const d = Number(/CP_Elec_([\d.]+)x/i.exec(fp)[1])
     g = { family: 'chip2', body: { w: d, h: d }, pads: [rect(-d * 0.42, 0, d * 0.4, d * 0.3, 1), rect(d * 0.42, 0, d * 0.4, d * 0.3, 2)] }
+  } else if (/(?:^|[_-])([\d.]+)x([\d.]+)mm/i.test(fp)) {
+    // Unknown package that states its size (…_6x6mm, …_3.2x2.5mm): use it rather than a guess.
+    const [, a, b] = /(?:^|[_-])([\d.]+)x([\d.]+)mm/i.exec(fp)
+    const [L, W] = [Number(a), Number(b)]
+    g = { family: 'generic', body: { w: L, h: W }, pads: [rect(-L * 0.4, 0, L * 0.2, W * 0.6, 1), rect(L * 0.4, 0, L * 0.2, W * 0.6, 2)] }
   } else {
     const [L, W] = CHIP_SIZES['1206']
     const { pw, ph, px } = chipPads(L, W)

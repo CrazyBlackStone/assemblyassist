@@ -8,6 +8,11 @@
 
 export const RAW_3D = 'https://raw.githubusercontent.com/KiCad/kicad-packages3D/master'
 export const RAW_FP = 'https://raw.githubusercontent.com/KiCad/kicad-footprints/master'
+// jsDelivr first: a CDN without request limits. It serves most files of these repositories one
+// by one but refuses some (403, the repositories are over its size limit); GitHub's file host
+// is the fallback, and it limits bursts (429), so it is asked second.
+const CDN_3D = 'https://cdn.jsdelivr.net/gh/KiCad/kicad-packages3D@master'
+const CDN_FP = 'https://cdn.jsdelivr.net/gh/KiCad/kicad-footprints@master'
 const GITLAB_FP = 'https://gitlab.com/api/v4/projects/kicad%2Flibraries%2Fkicad-footprints/repository/files'
 
 // ---------------- s-expressions ----------------
@@ -144,6 +149,90 @@ export function wrlBox(text) {
   return finite(b) ? b : null
 }
 
+const numbers = (s) => {
+  const parts = s.split(/[\s,]+/)
+  const out = []
+  for (const p of parts) if (p !== '') out.push(Number(p))
+  return out
+}
+
+function material(body) {
+  const v = (key, n) => {
+    const m = new RegExp(`${key}\\s+([-\\d.e]+)${n === 3 ? '\\s+([-\\d.e]+)\\s+([-\\d.e]+)' : ''}`, 'i').exec(body)
+    return m ? m.slice(1, n + 1).map(Number) : null
+  }
+  return { diffuse: v('diffuseColor', 3) ?? [0.6, 0.6, 0.6], specular: v('specularColor', 3) ?? [0, 0, 0], emissive: v('emissiveColor', 3) ?? [0, 0, 0], shininess: v('shininess', 1)?.[0] ?? 0.2, transparency: v('transparency', 1)?.[0] ?? 0 }
+}
+
+/**
+ * Fast reader for KiCad's VRML models (exported by StepUp: material definitions, then flat
+ * Shapes of IndexedFaceSet triangles). Much faster than a general VRML parser, so large
+ * models don't freeze the page, and shapes sharing a material are merged into one mesh.
+ * Returns [{ material, positions: Float32Array (triangles, VRML units) }], or null when the
+ * file uses anything else (transforms, other geometry), for the general parser to handle.
+ */
+export function parseKicadWrl(text) {
+  const src = String(text)
+  if (/\b(Transform|Group|Inline|Switch|LOD|Billboard|IndexedLineSet|PointSet|Box|Sphere|Cylinder|Cone|Extrusion|ElevationGrid)\s*\{/.test(src)) return null
+  const materials = new Map()
+  const groups = new Map() // material name -> { material, chunks: [] }
+  for (const chunk of src.split(/\bShape\s*\{/).slice(1)) {
+    let name = null
+    const def = /material\s+DEF\s+(\S+)\s+Material\s*\{([^}]*)\}/.exec(chunk)
+    if (def) {
+      materials.set(def[1], material(def[2]))
+      name = def[1]
+    } else {
+      const use = /material\s+USE\s+(\S+)/.exec(chunk)
+      if (use) name = use[1]
+      else {
+        const inline = /material\s+Material\s*\{([^}]*)\}/.exec(chunk)
+        if (inline) {
+          // Same properties, same mesh: some models repeat one material inline in every shape.
+          name = `#${inline[1].replace(/\s+/g, ' ').trim()}`
+          if (!materials.has(name)) materials.set(name, material(inline[1]))
+        }
+      }
+    }
+    if (!/IndexedFaceSet/.test(chunk)) continue
+    const ci = /coordIndex\s*\[([^\]]*)\]/.exec(chunk)
+    const pt = /point\s*\[([^\]]*)\]/.exec(chunk)
+    if (!ci || !pt) return null
+    const idx = numbers(ci[1])
+    const pts = numbers(pt[1])
+    const tris = []
+    let face = []
+    const flush = () => {
+      for (let i = 1; i + 1 < face.length; i++) tris.push(face[0], face[i], face[i + 1])
+      face = []
+    }
+    for (const n of idx) {
+      if (n < 0) flush()
+      else face.push(n)
+    }
+    flush()
+    const pos = new Float32Array(tris.length * 3)
+    for (let i = 0; i < tris.length; i++) {
+      const k = tris[i] * 3
+      if (k + 2 >= pts.length) return null
+      pos[i * 3] = pts[k]
+      pos[i * 3 + 1] = pts[k + 1]
+      pos[i * 3 + 2] = pts[k + 2]
+    }
+    const key = name ?? '#default'
+    if (!groups.has(key)) groups.set(key, { name: key, chunks: [] })
+    groups.get(key).chunks.push(pos)
+  }
+  if (!groups.size) return null
+  return [...groups.values()].map((g) => {
+    const total = g.chunks.reduce((n, c) => n + c.length, 0)
+    const positions = new Float32Array(total)
+    let o = 0
+    for (const c of g.chunks) (positions.set(c, o), (o += c.length))
+    return { material: materials.get(g.name) ?? material(''), positions }
+  })
+}
+
 /**
  * The model's box after the footprint's scale, rotation and offset, the way KiCad places it:
  * v' = offset + Rz(-z) · Ry(-y) · Rx(-x) · scale · v. Returns { minX, maxX, minY, maxY, maxZ }.
@@ -193,37 +282,54 @@ export function findModel(index, name) {
 // ---------------- fetching (cached) ----------------
 
 const textCache = new Map()
-async function getText(url, { timeoutMs = 12000, fetchFn = fetch } = {}) {
+const pause = (ms) => new Promise((r) => setTimeout(r, ms))
+
+/**
+ * GET a text file with a timeout. GitHub's file host answers 429 when asked for many files at
+ * once: wait and try again (twice). Only a definite answer (the file, or 404) is cached.
+ */
+async function getText(url, { timeoutMs = 12000, fetchFn = fetch, retries = 2 } = {}) {
   if (!textCache.has(url)) {
-    textCache.set(
-      url,
-      (async () => {
+    const job = (async () => {
+      for (let attempt = 0; ; attempt++) {
         const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null
         const t = ctrl && setTimeout(() => ctrl.abort(), timeoutMs)
+        let status = 0
         try {
           const res = await fetchFn(url, ctrl ? { signal: ctrl.signal } : undefined)
-          return res.ok ? await res.text() : null
+          status = res.status
+          if (res.ok) return { text: await res.text(), final: true }
+          if (status === 404 || status === 403 || status === 410) return { text: null, final: true }
         } catch {
-          textCache.delete(url) // a network error may be temporary
-          return null
+          // network error or timeout: maybe temporary
         } finally {
           if (t) clearTimeout(t)
         }
-      })(),
-    )
+        if (attempt >= retries) return { text: null, final: false }
+        await pause(status === 429 ? 1500 * (attempt + 1) : 600)
+      }
+    })()
+    textCache.set(url, job)
+    job.then((r) => !r.final && textCache.get(url) === job && textCache.delete(url))
   }
-  return textCache.get(url)
+  return (await textCache.get(url)).text
 }
 
 /** Footprint file text from the GitHub copy, else the current library on GitLab. Null if neither has it. */
 export async function fetchFootprint(lib, name, opts) {
-  const gh = await getText(`${RAW_FP}/${lib}.pretty/${encodeURIComponent(name)}.kicad_mod`, opts)
-  if (gh) return gh
-  return getText(`${GITLAB_FP}/${encodeURIComponent(`${lib}.pretty/${name}.kicad_mod`)}/raw?ref=master`, opts)
+  const file = `${lib}.pretty/${encodeURIComponent(name)}.kicad_mod`
+  return (
+    (await getText(`${CDN_FP}/${file}`, { ...opts, retries: 0 })) ??
+    (await getText(`${RAW_FP}/${file}`, opts)) ??
+    getText(`${GITLAB_FP}/${encodeURIComponent(`${lib}.pretty/${name}.kicad_mod`)}/raw?ref=master`, opts)
+  )
 }
 
 /** Model file text (VRML), or null. */
-export const fetchModel = (path, opts) => getText(`${RAW_3D}/${path.split('/').map(encodeURIComponent).join('/')}`, { timeoutMs: 20000, ...opts })
+export async function fetchModel(path, opts) {
+  const file = path.split('/').map(encodeURIComponent).join('/')
+  return (await getText(`${CDN_3D}/${file}`, { timeoutMs: 20000, ...opts, retries: 0 })) ?? getText(`${RAW_3D}/${file}`, { timeoutMs: 20000, ...opts })
+}
 
 /** The footprint that goes with a model path ("Lib.3dshapes/Name.wrl" -> { lib, name }). */
 export function footprintForModel(path) {

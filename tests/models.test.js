@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { parseKicadMod, wrlBox, placedBox, findModel, kicadName, modelPath } from '../src/lib/models/kicad.js'
+import { parseKicadMod, parseKicadWrl, wrlBox, placedBox, findModel, kicadName, modelPath } from '../src/lib/models/kicad.js'
 import { fitModel, alignPads, moveBox } from '../src/lib/models/fit.js'
 import { swapChipSize } from '../src/lib/models/prepare.js'
-import { modelCandidates } from '../src/lib/models/candidates.js'
+import { modelCandidates, standardModel } from '../src/lib/models/candidates.js'
 import { outlinesOf, fitBodies } from '../src/lib/gerber/assembly.js'
 import * as ModelCheck from '../src/lib/ai/tasks/modelCheck.js'
-import { packageGeometry, sizeInfo } from '../src/lib/bom/packages.js'
+import { packageGeometry, sizeInfo, moduleSpec } from '../src/lib/bom/packages.js'
 import { parseIpc356 } from '../src/lib/bom/ipc356.js'
 
 // A tiny model index in the shape loadModelIndex() returns.
@@ -17,8 +17,13 @@ function indexOf(libs) {
 const INDEX = indexOf({
   Capacitor_SMD: ['C_0402_1005Metric', 'C_0603_1608Metric', 'C_0805_2012Metric'],
   Resistor_SMD: ['R_0402_1005Metric', 'R_0603_1608Metric'],
-  Package_SO: ['SOIC-8_3.9x4.9mm_P1.27mm', 'TSSOP-20_4.4x6.5mm_P0.65mm'],
+  Package_SO: ['SOIC-8_3.9x4.9mm_P1.27mm', 'SOIC-8_5.275x5.275mm_P1.27mm', 'TSSOP-20_4.4x6.5mm_P0.65mm'],
   Connector_PinHeader_2: ['PinHeader_1x02_P2.54mm_Vertical'],
+  Package_TO_SOT_SMD: ['SOT-23', 'SOT-23-5', 'SOT-223', 'SOT-89-3'],
+  Diode_SMD: ['D_SMA', 'D_SOD-123'],
+  LED_SMD: ['LED_0603_1608Metric'],
+  Capacitor_Tantalum_SMD: ['CP_EIA-3216-18_Kemet-A', 'CP_EIA-3216-12_Kemet-S'],
+  RF_Module: ['ESP32-WROOM-32', 'ESP32-WROOM-32U'],
 })
 
 const KICAD6 = `(footprint "SOT-23" (version 20221018) (generator pcbnew)
@@ -235,5 +240,79 @@ describe('AI model name check (parsing and validation)', () => {
     const c = modelCandidates(INDEX, { ref: 'C5', footprint: 'C0402', value: '100n' }, { pins: 2, chip: '0402', body: { w: 1, h: 0.5 }, style: 'cap' })
     expect(c[0]).toBe('Capacitor_SMD.3dshapes/C_0402_1005Metric.wrl')
     expect(c.every((p) => !/0603|0805/.test(p))).toBe(true)
+  })
+})
+
+describe('fast VRML reader', () => {
+  const wrl = `#VRML V2.0 utf8
+Shape { appearance Appearance {material DEF PIN-01 Material { diffuseColor 0.8 0.8 0.78 specularColor 0.3 0.25 0.17 shininess 0.7 transparency 0.0 } } }
+Shape { geometry IndexedFaceSet { creaseAngle 0.50 coordIndex [0,1,2,-1,0,2,3,-1]
+coord Coordinate { point [0 0 0,1 0 0,1 1 0,0 1 0] } }
+appearance Appearance{material USE PIN-01 } }
+Shape { geometry IndexedFaceSet { coordIndex [0,1,2,3,-1]
+coord Coordinate { point [0 0 1,1 0 1,1 1 1,0 1 1] } }
+appearance Appearance{material USE PIN-01 } }
+Shape { geometry IndexedFaceSet { coordIndex [0,1,2,-1]
+coord Coordinate { point [0 0 2,1 0 2,1 1 2] } }
+appearance Appearance{material Material { diffuseColor 0.1 0.1 0.1 } } }`
+  it('merges shapes by material into triangle lists', () => {
+    const parts = parseKicadWrl(wrl)
+    expect(parts).toHaveLength(2)
+    expect(parts[0].material.diffuse).toEqual([0.8, 0.8, 0.78])
+    expect(parts[0].positions.length / 9).toBe(4) // 2 triangles + a quad split in 2
+    expect(parts[1].positions.length / 9).toBe(1)
+  })
+  it('leaves files with transforms or other geometry to the general parser', () => {
+    expect(parseKicadWrl(`Transform { children [ ${wrl} ] }`)).toBeNull()
+    expect(parseKicadWrl('Shape { geometry Box { size 1 1 1 } }')).toBeNull()
+  })
+})
+
+describe('standard models without AI', () => {
+  const std = (ref, footprint, facts = {}) => standardModel(INDEX, { ref, footprint, value: '' }, facts)
+  it('chip parts by size and kind, whatever the footprint is called', () => {
+    expect(std('C3', 'C0402', { chip: '0402', style: 'cap' })).toBe('Capacitor_SMD.3dshapes/C_0402_1005Metric.wrl')
+    expect(std('R7', 'RESC1608X55N', { chip: '0603', style: 'res' })).toBe('Resistor_SMD.3dshapes/R_0603_1608Metric.wrl')
+    expect(std('D1', 'LED0603', { chip: '0603', style: 'led' })).toBe('LED_SMD.3dshapes/LED_0603_1608Metric.wrl')
+    expect(std('C9', 'TANT_A', { chip: '1206', style: 'tant', height: 1.8 })).toBe('Capacitor_Tantalum_SMD.3dshapes/CP_EIA-3216-18_Kemet-A.wrl')
+  })
+  it('standard packages by name', () => {
+    expect(std('Q1', 'SOT-23-3')).toBe('Package_TO_SOT_SMD.3dshapes/SOT-23.wrl')
+    expect(std('U4', 'SOT-223-3')).toBe('Package_TO_SOT_SMD.3dshapes/SOT-223.wrl')
+    expect(std('U2', 'SOT23-5')).toBe('Package_TO_SOT_SMD.3dshapes/SOT-23-5.wrl')
+    expect(std('D2', 'DO-214AC')).toBe('Diode_SMD.3dshapes/D_SMA.wrl')
+    expect(std('J2', 'SMA_EDGE')).toBeNull() // an RF connector, not a diode
+    expect(std('U3', 'SOIC127P600X175-8N')).toBe('Package_SO.3dshapes/SOIC-8_3.9x4.9mm_P1.27mm.wrl')
+    expect(std('U1', 'Package_SO:SOIC-8_5.3x5.3mm_P1.27mm')).toBe('Package_SO.3dshapes/SOIC-8_5.275x5.275mm_P1.27mm.wrl')
+    expect(std('U5', 'ESP32-S3-WROOM-1')).toBe('RF_Module.3dshapes/ESP32-WROOM-32.wrl')
+    expect(std('U6', 'ESP32-S3-WROOM-1U')).toBe('RF_Module.3dshapes/ESP32-WROOM-32U.wrl')
+  })
+})
+
+describe('RF modules', () => {
+  // ESP32-WROOM-32-like pads: two columns of 14 and a bottom row of 10, nothing at the top.
+  const pads = [
+    ...Array.from({ length: 14 }, (_, i) => ({ pin: String(i + 1), x: -8.75, y: -10.5 + i * 1.27, w: 1.5, h: 0.9 })),
+    ...Array.from({ length: 14 }, (_, i) => ({ pin: String(i + 15), x: 8.75, y: -10.5 + i * 1.27, w: 1.5, h: 0.9 })),
+    ...Array.from({ length: 10 }, (_, i) => ({ pin: String(i + 29), x: -5.7 + i * 1.27, y: -12.4, w: 0.9, h: 1.5 })),
+  ]
+  const part = { ref: 'U1', value: 'ESP32-S3-WROOM-1', footprint: 'WIFIM-SMD_ESP32-S3', polarity: { polarized: false }, loc: { x: 0, y: 0, rot: 0, side: 'top' }, pads }
+  it('knows the module size and puts the antenna past the side without pads', () => {
+    expect(moduleSpec(part)).toEqual({ w: 18, l: 25.5, h: 3.1 })
+    const g = packageGeometry(part)
+    expect(g.style).toBe('module')
+    expect(g.height).toBe(3.1)
+    expect(g.body.w).toBe(18)
+    expect(g.body.h).toBe(25.5)
+    expect(g.body.cy - g.body.h / 2).toBeCloseTo(-13.15, 1) // starts at the bottom row
+    expect(g.shield.cy).toBeLessThan(g.body.cy) // the can is over the pins, the antenna above it
+  })
+  it('a same-outline model is lined up by the body; a longer one is refused', () => {
+    const g = packageGeometry(part)
+    const fpPads = pads.slice(0, 26).map((p) => ({ ...p, y: p.y + 0.3 })) // another variant's pads
+    const ok = fitModel(box(18, 25.5, 0, 2), part, g, { native: false, fpPads, modelName: 'RF_Module.3dshapes/ESP32-WROOM-32.wrl' })
+    expect(ok.ok).toBe(true)
+    const wrover = fitModel(box(18, 31.4, 0, 5), part, g, { native: false, fpPads: fpPads.map((p) => ({ ...p, x: p.x * 1.3 })), modelName: 'RF_Module.3dshapes/ESP32-WROVER.wrl' })
+    expect(wrover.ok).toBe(false)
   })
 })

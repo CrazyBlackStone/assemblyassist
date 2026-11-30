@@ -94,6 +94,8 @@ export function fitModel(box, part, g, { native = false, fpPads = null, modelNam
   const pads = packageExtent({ ...g, body: { w: 0, h: 0, cx: g.pads[0]?.x ?? 0, cy: g.pads[0]?.y ?? 0 } })
   const body = g.body
   const strong = Boolean(g.real || g.fromFootprint || g.bodySource)
+  // A body measured from the design (assembly drawing, footprint outline), not guessed.
+  const measuredBody = Boolean(g.bodySource)
   const out = (ok, reason, adjust = { rot: 0, dx: 0, dy: 0 }, b = box) => ({ ok, reason, adjust, model: [b.maxX - b.minX, b.maxY - b.minY], body: [body.w, body.h] })
 
   // 1. Chip size by name: a 0603 model is wrong for a 0402 part, whatever else fits.
@@ -108,11 +110,18 @@ export function fitModel(box, part, g, { native = false, fpPads = null, modelNam
   // 2. Alignment: footprint pads onto the board's pads, else the model's box onto the body.
   let adjust = { rot: 0, dx: 0, dy: 0 }
   if (!native) {
-    const a = fpPads?.length && g.pads.length ? alignPads(fpPads, g.pads) : null
-    if (a) {
-      const tol = Math.max(0.3, Math.min(pads.w, pads.h) * 0.15)
-      if (a.err > tol) return out(false, `Its footprint's pads don't line up with this part's pads (off by ${fmt(a.err)} mm on average).`)
-      adjust = { rot: a.rot, dx: a.dx, dy: a.dy }
+    // Only measured pads (the board's or the footprint file's) can line a model up; pads guessed
+    // from a name could turn it the wrong way.
+    const a = fpPads?.length && g.pads.length && (g.real || g.fromFootprint) ? alignPads(fpPads, g.pads) : null
+    const tol = Math.max(0.3, Math.min(pads.w, pads.h) * 0.15)
+    if (a && a.err <= tol) adjust = { rot: a.rot, dx: a.dx, dy: a.dy }
+    else if (a && !measuredBody) return out(false, `Its footprint's pads don't line up with this part's pads (off by ${fmt(a.err)} mm on average).`)
+    else if (a) {
+      // Another variant of the package (an ESP32-S3-WROOM-1 on an ESP32-WROOM-32 model): the pads
+      // differ, but the body was measured from the design. Keep the turn that fits the pads best
+      // (it puts the antenna or tab at the right end) and centre the model on the body.
+      const turned = moveBox(box, a.rot)
+      adjust = { rot: a.rot, dx: body.cx - (turned.minX + turned.maxX) / 2, dy: body.cy - (turned.minY + turned.maxY) / 2, byOutline: true }
     } else {
       // No footprint pads: pick the quarter turn whose shape matches the body, then centre it.
       const same = Math.abs(Math.log((box.maxX - box.minX) / (box.maxY - box.minY) / (body.w / body.h)))
@@ -131,9 +140,12 @@ export function fitModel(box, part, g, { native = false, fpPads = null, modelNam
     const low = 0.6 * Math.min(b, p)
     const high = (tall ? 2.5 : 1.5) * Math.max(b, p) + 0.6
     if (m < low || m > high) return out(false, `The model is ${dims(mw, mh)}; the part is ${dims(body.w, body.h)} with pads over ${dims(pads.w, pads.h)} (${axis === 'long' ? 'length' : 'width'} doesn't fit).`, adjust, placed)
+    // Lined up by outline only: then the outline itself must match the body closely.
+    if (adjust.byOutline && Math.abs(m - b) > 0.15 * b + 0.5) return out(false, `Its pads differ from this part's and its outline (${dims(mw, mh)}) isn't the body's (${dims(body.w, body.h)}).`, adjust, placed)
   }
   // The model must sit over the part, not beside it.
   const off = Math.hypot((placed.minX + placed.maxX) / 2 - body.cx, (placed.minY + placed.maxY) / 2 - body.cy)
   if (off > Math.max(0.5, 0.35 * Math.max(body.w, body.h))) return out(false, `The model sits ${fmt(off)} mm off the part's centre.`, adjust, placed)
+  if (adjust.byOutline) return out(true, `Same outline; its pads differ a little, so it is lined up by the body${adjust.rot ? ` (turned ${adjust.rot}°)` : ''}.`, adjust, placed)
   return out(true, adjust.rot || Math.hypot(adjust.dx, adjust.dy) > 0.05 ? `Fits after ${adjust.rot ? `turning ${adjust.rot}° and ` : ''}centring on the pads.` : 'Fits the pads and body.', adjust, placed)
 }

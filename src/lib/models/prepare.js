@@ -3,7 +3,7 @@ import { refreshSizes } from '../bom/board.js'
 import { pitchOf } from '../plan/difficulty.js'
 import { kicadName, parseKicadMod, fetchFootprint, fetchModel, loadModelIndex, findModel, wrlBox, placedBox, footprintForModel } from './kicad.js'
 import { fitModel } from './fit.js'
-import { modelCandidates } from './candidates.js'
+import { modelCandidates, standardModel } from './candidates.js'
 import { factsLine } from '../ai/tasks/modelCheck.js'
 
 // The 3D models for a board, decided once during setup:
@@ -15,7 +15,9 @@ import { factsLine } from '../ai/tasks/modelCheck.js'
 //     that doesn't fit is not used; the part is drawn from its pads instead.
 // Result per part: { status: 'kicad' | 'generated', path, transform, adjust, reason, source }.
 
-export const MODELS_VERSION = 1
+export const MODELS_VERSION = 2
+const MEASURE_LIMIT_MS = 90000
+const pause = (ms) => new Promise((r) => setTimeout(r, ms))
 
 export const modelsKey = (board, index) => `${board.id}:${Object.keys(board.parts).length}:${index?.commit ?? ''}:v${MODELS_VERSION}`
 
@@ -60,7 +62,7 @@ export async function prepareModels(board, { aiCheck = null, onStep = () => {} }
   onStep('Reading KiCad footprints')
   const names = [...new Set(placed.map((p) => p.footprint).filter((f) => kicadName(f)))]
   const files = new Map()
-  await pool(names, 6, async (f) => {
+  await pool(names, 4, async (f) => {
     const { lib, name } = kicadName(f)
     const text = await fetchFootprint(lib, name)
     const parsed = text ? parseKicadMod(text) : null
@@ -95,6 +97,13 @@ export async function prepareModels(board, { aiCheck = null, onStep = () => {} }
     const smd = g.pads.filter((x) => !x.drill)
     const pitch = pitchOf(smd.length >= 3 ? smd : g.pads)
     const pins = g.pads.length
+    const facts = { pins, pitch, chip: size.family === 'chip' ? size.code : null, body: g.body, style: g.style, height: g.height }
+    // No model by name (another CAD tool's footprint, or a footprint newer than the library):
+    // the standard model for the package, decided by measurement (an 0402 capacitor is C_0402).
+    if (!resolved) {
+      const std = standardModel(index, p0, facts)
+      if (std) resolved = { path: std, transform: identity, native: false, source: 'package match' }
+    }
     return {
       id: `m${i + 1}`,
       refs: ps.map((x) => x.ref),
@@ -102,7 +111,7 @@ export async function prepareModels(board, { aiCheck = null, onStep = () => {} }
       footprint,
       facts: factsLine(p0, g, size, pins, pitch),
       model: resolved?.path ?? null,
-      candidates: modelCandidates(index, p0, { pins, pitch, chip: size.family === 'chip' ? size.code : null, body: g.body, style: g.style }),
+      candidates: modelCandidates(index, p0, facts),
       resolved,
       chip: size.family === 'chip' ? size.code : null,
     }
@@ -117,9 +126,12 @@ export async function prepareModels(board, { aiCheck = null, onStep = () => {} }
 
   // 4. Measure every chosen model against its parts.
   onStep('Measuring models against the pads')
+  // Always finish: models not downloaded by the deadline are drawn from their pads.
+  const deadline = Date.now() + MEASURE_LIMIT_MS
+  let done = 0
   const byRef = {}
   const groupResults = []
-  await pool(items, 4, async (item) => {
+  await pool(items, 3, async (item) => {
     const decision = ai?.data?.get(item.id) ?? null
     let path = item.model
     let source = item.resolved?.source ?? null
@@ -143,16 +155,19 @@ export async function prepareModels(board, { aiCheck = null, onStep = () => {} }
     }
     let box = null
     if (path) {
-      const text = await fetchModel(path)
+      const left = deadline - Date.now()
+      const text = left > 1000 ? await fetchModel(path, { timeoutMs: Math.min(20000, left), retries: left > 30000 ? 2 : 0 }) : null
+      await pause(0) // let the page draw between models
       box = text ? wrlBox(text) : null
-      if (!box) why = `Could not download ${path.split('/').pop()}.`
+      if (!box) why = Date.now() >= deadline ? 'Model download took too long; drawn from its pads.' : `Could not download ${path.split('/').pop()}.`
     }
+    onStep(`Measuring models against the pads (${++done} of ${items.length})`)
     const placedModel = box ? placedBox(box, transform) : null
     let used = 0
     for (const ref of item.refs) {
       const part = parts[ref]
       if (!placedModel) {
-        byRef[ref] = { status: 'generated', reason: why || (decision ? 'AI: no KiCad model is the right package.' : 'No KiCad model for this footprint.'), source: decision?.verdict === 'generated' ? 'ai' : source, tried: path }
+        byRef[ref] = { status: 'generated', reason: why || (decision ? 'AI: no KiCad model is the right package.' : 'No KiCad model for this package.'), source: decision?.verdict === 'generated' ? 'ai' : source, tried: path, download: Boolean(path) }
         continue
       }
       const fit = fitModel(placedModel, part, packageGeometry(part), { native, fpPads, modelName: path })
@@ -164,11 +179,14 @@ export async function prepareModels(board, { aiCheck = null, onStep = () => {} }
     groupResults.push({ id: item.id, footprint: item.footprint, refs: item.refs, path, source, used, ai: decision ?? null })
   })
 
-  const counts = { kicad: 0, generated: 0, ai: 0, sizeCheck: 0 }
+  const counts = { kicad: 0, generated: 0, ai: 0, sizeCheck: 0, download: 0, noModel: 0 }
   for (const r of Object.values(byRef)) {
     counts[r.status]++
     if (r.source === 'ai') counts.ai++
+    if (r.status !== 'generated') continue
     if (r.source === 'size check') counts.sizeCheck++
+    else if (r.download) counts.download++
+    else counts.noModel++
   }
   const notes = []
   if (counts.sizeCheck) notes.push(`${counts.sizeCheck} part${counts.sizeCheck > 1 ? 's' : ''} didn't fit their 3D model and are drawn from their pads.`)

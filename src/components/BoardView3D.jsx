@@ -5,7 +5,8 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { VRMLLoader } from 'three/examples/jsm/loaders/VRMLLoader.js'
 import { packageGeometry, packageExtent, toBoard, markerOutside } from '../lib/bom/packages.js'
-import { RAW_3D, kicadName, fetchModel, fetchFootprint, parseKicadMod, loadModelIndex, findModel } from '../lib/models/kicad.js'
+import { RAW_3D, kicadName, fetchModel, fetchFootprint, parseKicadMod, parseKicadWrl, loadModelIndex, findModel } from '../lib/models/kicad.js'
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { STATUS } from '../state/projects.js'
 import { Icon } from './ui.jsx'
 
@@ -51,6 +52,7 @@ const MAT = {
   beige: () => new THREE.MeshStandardMaterial({ color: '#dccba4', roughness: 0.55 }),
   steel: () => new THREE.MeshStandardMaterial({ color: '#aab0b8', metalness: 0.85, roughness: 0.35 }),
   alu: () => new THREE.MeshStandardMaterial({ color: '#c9ced6', metalness: 0.8, roughness: 0.3 }),
+  pcb: () => new THREE.MeshStandardMaterial({ color: '#1f2a33', metalness: 0.05, roughness: 0.6 }),
 }
 
 function box(group, w, h, d, x, y, z0, mat, radius = 0) {
@@ -207,6 +209,27 @@ function buildModel(part, g) {
     case 'usb':
       box(model, w, h, H, cx, cy, 0, MAT.steel(), Math.min(H, w, h) * 0.3)
       break
+    case 'module': {
+      // An RF module: its own small board, a metal can over the pins, a bare antenna end.
+      const base = Math.min(0.8, H * 0.3)
+      box(model, w, h, base, cx, cy, 0, MAT.pcb(), 0.1)
+      const sh = g.shield ?? { w: w * 0.9, h: h * 0.9, cx, cy }
+      box(model, sh.w, sh.h, H - base, sh.cx, sh.cy, base, MAT.steel(), 0.25)
+      // Antenna: a gold meander on the bare end, when the can leaves one.
+      const [aw, ah] = [w - sh.w, h - sh.h]
+      if (Math.max(aw, ah) > 2) {
+        const alongY = ah > aw
+        const span = alongY ? (h - sh.h) * 0.7 : (w - sh.w) * 0.7
+        const mid = alongY ? cy + Math.sign(cy - sh.cy || 1) * (h / 2 - (h - sh.h) / 2) : cx + Math.sign(cx - sh.cx || 1) * (w / 2 - (w - sh.w) / 2)
+        const across = (alongY ? w : h) * 0.8
+        for (let i = 0; i < 4; i++) {
+          const t = -span / 2 + (span * (i + 0.5)) / 4
+          if (alongY) box(model, across, 0.25, 0.04, cx, mid + t, base, MAT.gold())
+          else box(model, 0.25, across, 0.04, mid + t, cy, base, MAT.gold())
+        }
+      }
+      break
+    }
     case 'fpc': {
       const deep = h < w
       box(model, w, h, H * 0.7, cx, cy, 0, MAT.beige(), 0.05)
@@ -226,14 +249,41 @@ function buildModel(part, g) {
 // (project.models); the view places it with its footprint's transform, then the turn and shift
 // the fit check worked out. Parts whose model didn't fit keep the model built from their pads.
 const sceneCache = new Map() // model path -> Promise<THREE.Group | null>
+const yieldToPage = () => new Promise((r) => setTimeout(r, 0))
+
+/** Meshes from the fast KiCad VRML reader: one mesh per material, VRML units, Phong like VRML. */
+function sceneFromParts(parts) {
+  const group = new THREE.Group()
+  for (const { material: m, positions } of parts) {
+    let geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    geo = toCreasedNormals(geo, 0.5) // KiCad models use creaseAngle 0.5: flat faces, round cylinders
+    // VRML colours are sRGB, as three's own VRML loader reads them.
+    const srgb = (c) => new THREE.Color().setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace)
+    const mat = new THREE.MeshPhongMaterial({
+      color: srgb(m.diffuse),
+      specular: srgb(m.specular),
+      emissive: srgb(m.emissive),
+      shininess: Math.max(1, m.shininess * 128),
+      transparent: m.transparency > 0,
+      opacity: 1 - m.transparency,
+      side: THREE.DoubleSide,
+    })
+    group.add(new THREE.Mesh(geo, mat))
+  }
+  return group
+}
+
 function loadScene(path) {
   if (!sceneCache.has(path)) {
     sceneCache.set(
       path,
-      fetchModel(path).then((text) => {
+      fetchModel(path).then(async (text) => {
         if (!text) return null
+        await yieldToPage() // one model at a time between frames, so the page stays responsive
         try {
-          return new VRMLLoader().parse(text, `${RAW_3D}/${path.split('/')[0]}/`)
+          const parts = parseKicadWrl(text)
+          return parts ? sceneFromParts(parts) : new VRMLLoader().parse(text, `${RAW_3D}/${path.split('/')[0]}/`)
         } catch {
           return null
         }
@@ -378,13 +428,13 @@ function disposeTree(obj) {
 
 const easeOutBack = (x) => 1 + 2.2 * (x - 1) ** 3 + 1.2 * (x - 1) ** 2
 
-export default function BoardView3D({ project, side = 'top', highlightRef = null, activeRef = null, calibrateRef = null, reviewItems = null, viewCmd = null, focusRef = null, onPick, onFlip, onRotate = null, onHeading = null, compact = false }) {
+export default function BoardView3D({ project, side = 'top', highlightRef = null, activeRef = null, calibrateRef = null, reviewItems = null, viewCmd = null, focusRef = null, onPick, onFlip, onRotate = null, onHeading = null, compact = false, modelsPending = false }) {
   const mountRef = useRef(null)
   const labelsRef = useRef(null)
   const eng = useRef(null)
   const props = useRef({})
   const [follow, setFollow] = useState(!compact)
-  props.current = { project, side, highlightRef, activeRef, calibrateRef, reviewItems, onPick, onHeading, follow, compact }
+  props.current = { project, side, highlightRef, activeRef, calibrateRef, reviewItems, onPick, onHeading, follow, compact, modelsPending }
 
   const { board, render } = project
   const vb = render.viewBox
@@ -577,7 +627,8 @@ export default function BoardView3D({ project, side = 'top', highlightRef = null
       e.parts.set(p.ref, entry)
       // Swap in the KiCad library model when setup found one that fits; keep the built model otherwise.
       const decision = project.models?.byRef?.[p.ref]
-      const pending = decision ? (decision.status === 'kicad' && decision.path ? kicadModel(decision) : null) : decisionByName(p.footprint)?.then((d) => (d ? kicadModel(d) : null))
+      // While Setup is still checking the models, show the built ones (the view redraws when the check is saved).
+      const pending = decision ? (decision.status === 'kicad' && decision.path ? kicadModel(decision) : null) : props.current.modelsPending ? null : decisionByName(p.footprint)?.then((d) => (d ? kicadModel(d) : null))
       pending?.then((holder) => {
         if (!holder || cancelled) return
         entry.model.clear()
