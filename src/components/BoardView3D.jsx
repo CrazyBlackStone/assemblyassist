@@ -829,15 +829,17 @@ function partCentre(e, pt) {
 }
 
 /**
- * Bring a part into view. Following frames the part with its neighbours (about seven times
- * its size, at least 14 mm) so a 0402 is as readable as a QFN; `close` zooms in tighter.
+ * Bring a part into view. Following frames the part with its neighbours: at least 14 mm, so a
+ * 0402 is as readable as a QFN, and about seven times a small part's size; larger parts get
+ * less margin (twice their size plus 8 mm), so an SOIC fills the view instead of the whole
+ * board showing. `close` zooms in tighter.
  */
 function focusPart(e, ref, { follow = false, close = false, animate = true } = {}) {
   const pt = e.parts.get(ref)
   if (!pt) return
   const c = partCentre(e, pt)
   const size = 2 * pt.r
-  const span = close ? Math.max(6, size * 3) : Math.max(14, size * 7)
+  const span = close ? Math.max(6, size * 3) : Math.max(14, Math.min(size * 7, size * 2 + 8))
   const tanHalf = Math.tan((e.camera.fov * Math.PI) / 360)
   const dist = Math.min(e.fit, span / Math.min(1, Math.max(0.2, e.camera.aspect)) / (2 * tanHalf))
   e.userMoved = false

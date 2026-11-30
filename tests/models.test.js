@@ -4,6 +4,7 @@ import { fitModel, alignPads, moveBox } from '../src/lib/models/fit.js'
 import { swapChipSize } from '../src/lib/models/prepare.js'
 import { modelCandidates, standardModel } from '../src/lib/models/candidates.js'
 import { outlinesOf, fitBodies } from '../src/lib/gerber/assembly.js'
+import { sanitizeGerber } from '../src/lib/gerber/render.js'
 import * as ModelCheck from '../src/lib/ai/tasks/modelCheck.js'
 import { packageGeometry, sizeInfo, moduleSpec } from '../src/lib/bom/packages.js'
 import { parseIpc356 } from '../src/lib/bom/ipc356.js'
@@ -314,5 +315,34 @@ describe('RF modules', () => {
     expect(ok.ok).toBe(true)
     const wrover = fitModel(box(18, 31.4, 0, 5), part, g, { native: false, fpPads: fpPads.map((p) => ({ ...p, x: p.x * 1.3 })), modelName: 'RF_Module.3dshapes/ESP32-WROVER.wrl' })
     expect(wrover.ok).toBe(false)
+  })
+})
+
+describe('Allegro Gerber headers', () => {
+  // Allegro's header puts several image parameters in one block; tracespace used to swallow the
+  // aperture defined after it, losing every pad flashed with that aperture.
+  const allegro = ['G04 Layer:  PIN/PASTEMASK_BOTTOM*', '%FSLAX55Y55*MOMM*%', '%IR0*IPPOS*OFA0.00000B0.00000*MIA0B0*SFA1.00000B1.00000*%', '%ADD11R,.85X.23*%', '%ADD10R,.85X.46*%', '%LPD*%', 'G75*', 'G54D10*', 'X787500Y208500D03*', 'Y991500D03*', 'G54D11*', 'Y300000D03*', 'Y260000D03*', 'Y340000D03*', 'M02*'].join('\n')
+  it('splits the block and drops parameters that change nothing', () => {
+    const s = sanitizeGerber(allegro)
+    expect(s).not.toMatch(/IR0|IPPOS|MIA0B0|SFA1/)
+    expect(s).toMatch(/%FSLAX55Y55\*%%MOMM\*%/)
+    expect(s).toMatch(/%ADD11R,\.85X\.23\*%/)
+    expect(sanitizeGerber('%AMOC8*5,1,8,0,0,1.08239X$1,22.5*%')).toBe('%AMOC8*5,1,8,0,0,1.08239X$1,22.5*%') // macros untouched
+    expect(sanitizeGerber('%MIA1B0*SFA1B1*%')).toBe('%MIA1B0*%') // a real mirror is kept
+  })
+  it('every pad is plotted once cleaned', async () => {
+    const { read, plot } = await import('@tracespace/core')
+    const fs = await import('node:fs')
+    const os = await import('node:os')
+    const path = await import('node:path')
+    const count = async (text) => {
+      const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ger-')), 'paste.gbr')
+      fs.writeFileSync(file, text)
+      const r = await read([file])
+      r.layers[0].type = 'solderpaste'
+      r.layers[0].side = 'bottom'
+      return Object.values(plot(r).plotTreesById)[0].children.length
+    }
+    expect(await count(sanitizeGerber(allegro))).toBe(5)
   })
 })

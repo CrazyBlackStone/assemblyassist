@@ -1,11 +1,11 @@
 import { loadBoardFromText, BoardFileError, refreshSizes } from '../bom/board.js'
-import { renderTop, fallbackRender, alignToRender } from '../gerber/render.js'
+import { renderTop, fallbackRender, alignToRender, sortFiles } from '../gerber/render.js'
 import { identifyFile } from '../gerber/identify.js'
 import { parseIpc356 } from '../bom/ipc356.js'
 import { fitPastePads } from '../bom/fit.js'
 import { readAssembly, fitBodies } from '../gerber/assembly.js'
 import { isStaleBuild, STALE_MESSAGE } from '../freshImport.js'
-import { newProject, saveProject, projectReducer, workspace } from '../../state/projects.js'
+import { newProject, saveProject, readProject, projectReducer, workspace } from '../../state/projects.js'
 import { demoBoardText } from '../../data/demoBoard.js'
 
 /**
@@ -97,18 +97,39 @@ export function assignFiles(current, sorted, target) {
   return files
 }
 
-export async function createDemoProject() {
-  const base = newProject('Demo board')
-  base.demo = true
-  base.files = {
-    gerbers: Object.entries(demoGerbers).map(([path, text]) => ({ name: path.split('/').pop(), text, ...identifyFile(path, text) })),
+// Bump when the demo board's files change: saved demo projects without progress are rebuilt.
+// 2: real KiCad land patterns and an assembly drawing; parts no longer overlap.
+export const DEMO_VERSION = 2
+
+function demoFiles() {
+  const sorted = sortFiles(Object.entries(demoGerbers).map(([path, text]) => ({ name: path.split('/').pop(), text, ...identifyFile(path, text) })))
+  return {
+    gerbers: sorted.gerbers,
+    assembly: sorted.assembly,
     bom: { name: 'demo-bom.csv', text: demoBoardText.bomText },
     cpl: { name: 'demo-cpl.csv', text: demoBoardText.pnpText },
     netlist: { name: 'demo.ipc', text: demoBoardText.netlistText },
   }
+}
+
+export async function createDemoProject() {
+  const base = newProject('Demo board')
+  base.demo = DEMO_VERSION
+  base.files = demoFiles()
   const { project } = await rebuild(base)
   await saveProject(project)
   return project
+}
+
+/** Rebuild saved demo projects from an older demo, unless someone has started building them. */
+async function refreshDemos() {
+  for (const summary of workspace.get().projects) {
+    if (!summary.demo || summary.demo === DEMO_VERSION || summary.placed > 0) continue
+    const old = await readProject(summary.id)
+    if (!old || Object.keys(old.status ?? {}).length) continue
+    const { project } = await rebuild({ ...old, demo: DEMO_VERSION, files: demoFiles(), models: null })
+    await saveProject(project)
+  }
 }
 
 let seeding = null
@@ -119,6 +140,7 @@ export function ensureDemo() {
 }
 
 async function seedDemo() {
+  await refreshDemos().catch(() => {})
   let seeded = false
   try {
     seeded = localStorage.getItem('aa:demoSeeded') === '1'

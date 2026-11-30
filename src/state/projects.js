@@ -38,7 +38,7 @@ export const workspace = createStore({ key: null, storage: null, initial: { load
 function summary(p) {
   const total = sequenceOf(p.plan).length
   const placed = Object.values(p.status).filter((s) => s === STATUS.placed).length
-  return { id: p.id, name: p.name, createdAt: p.createdAt, updatedAt: p.updatedAt, placed, total, hasRender: Boolean(p.render), demo: Boolean(p.demo) }
+  return { id: p.id, name: p.name, createdAt: p.createdAt, updatedAt: p.updatedAt, placed, total, hasRender: Boolean(p.render), demo: p.demo === true ? 1 : (p.demo ?? 0) }
 }
 
 export async function loadWorkspace() {
@@ -119,7 +119,12 @@ function withHistory(p, label) {
 const pending = (status, ref) => !status[ref]
 
 /** The side the current part is on (where the board should be facing up). */
-export const currentSide = (p) => (p?.board && p.current ? sideOf(p.board, p.current) : (p?.plan?.sides?.[0] ?? 'top'))
+/** The side being built: the current part's; once everything is done, the side the build ended on. */
+export const currentSide = (p) => {
+  if (p?.board && p.current) return sideOf(p.board, p.current)
+  const sides = p?.plan?.sides ?? ['top']
+  return (Object.keys(p?.status ?? {}).length ? sides[sides.length - 1] : sides[0]) ?? 'top'
+}
 export const calibrationFor = (p, side) => (p?.calibration?.a ? (side === 'top' ? p.calibration : null) : (p?.calibration?.[side] ?? null))
 
 /** Next part still to place after `fromRef`, wrapping around; null when all are handled. */

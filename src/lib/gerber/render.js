@@ -57,6 +57,24 @@ function recolor(svg) {
 }
 
 /**
+ * Allegro (and some older CAM tools) write several image parameters in one block:
+ * %IR0*IPPOS*OFA0.00000B0.00000*MIA0B0*SFA1.00000B1.00000*%. tracespace misreads that block and
+ * swallows the aperture defined right after it, so every pad flashed with that aperture
+ * disappears (a USB-C connector's signal pads, for one). Parameters that change nothing are
+ * dropped; the others get one block each. Aperture macros (%AM…%) are never touched.
+ */
+export function sanitizeGerber(text) {
+  return String(text).replace(/%((?:(?:IR|IP|OF|MI|SF|AS|IN|LN|FS|MO)[^*%]*\*){2,})%/g, (_, body) => {
+    const cmds = body.split('*').filter(Boolean)
+    const noop = /^(IR0|IPPOS|OFA0(\.0+)?B0(\.0+)?|MIA0B0|SFA1(\.0+)?B1(\.0+)?|ASAXBY)$/
+    return cmds
+      .filter((c) => !noop.test(c))
+      .map((c) => `%${c}*%`)
+      .join('')
+  })
+}
+
+/**
  * Render both sides. `gerbers` are identified files ({ name, text, type, side }); they are
  * passed to tracespace under canonical names so every EDA tool's naming works.
  * Returns { svg (top), svgBottom, viewBox: [x, y, w, h] in mm (screen orientation), size, layers, hasOutline }.
@@ -66,7 +84,7 @@ export async function renderTop(gerbers) {
   if (!usable.length) throw new Error('No copper, mask, silkscreen, outline or drill layers found.')
   if (!usable.some((g) => g.type === 'copper')) throw new Error('No top or bottom copper layer found.')
   const { read } = await import('@tracespace/core')
-  const files = usable.map((g, i) => new File([g.text], canonicalName(g.type, g.side, i), { type: 'text/plain' }))
+  const files = usable.map((g, i) => new File([sanitizeGerber(g.text)], canonicalName(g.type, g.side, i), { type: 'text/plain' }))
   const result = await renderRead(await read(files))
   return { ...result, layers: usable.map((g) => ({ name: g.name, type: g.type, side: g.side })) }
 }

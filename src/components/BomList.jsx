@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, closestCorners, useSensor, useSensors } from '@dnd-kit/core'
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
@@ -144,10 +145,20 @@ export function BomList({ plan, board, status = {}, current = null, verification
           )
         })}
       </div>
-      <DragOverlay>
-        {active && !String(active).startsWith(CAT) && <Row ref_={active} board={board} ctx={ctx} overlay />}
-        {active && String(active).startsWith(CAT) && <div className="cat drag-overlay"><div className="cat-head">{cats.find((c) => CAT + c.id === active)?.name}</div></div>}
-      </DragOverlay>
+      {/* In the page body, not in the list: the panels around the list use backdrop-filter and
+          transforms, which would make the overlay's fixed position relative to the panel and
+          draw it below the pointer. */}
+      {createPortal(
+        <DragOverlay>
+          {active && !String(active).startsWith(CAT) && <Row ref_={active} board={board} ctx={ctx} overlay />}
+          {active && String(active).startsWith(CAT) && (
+            <div className="cat drag-overlay">
+              <div className="cat-head">{cats.find((c) => CAT + c.id === active)?.name}</div>
+            </div>
+          )}
+        </DragOverlay>,
+        document.body,
+      )}
     </DndContext>
   )
 }

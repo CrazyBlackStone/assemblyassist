@@ -1,4 +1,5 @@
 import { packageGeometry, packageExtent, toBoard, toLocal } from '../bom/packages.js'
+import { sanitizeGerber } from './render.js'
 
 // Part bodies from the assembly drawing (Allegro ASSEMBLY_TOP/BOTTOM, KiCad F.Fab/B.Fab, Altium
 // assembly layers). The drawing outlines each part's real body, so the 3D view and close-up can
@@ -104,7 +105,7 @@ export async function readAssembly(files) {
   const usable = (files ?? []).filter((f) => f.type === 'assembly' && (f.side === 'top' || f.side === 'bottom'))
   if (!usable.length || typeof File === 'undefined') return null
   const { read } = await import('@tracespace/core')
-  const named = usable.map((f, i) => new File([f.text], `assembly${i}.gbr`, { type: 'text/plain' }))
+  const named = usable.map((f, i) => new File([sanitizeGerber(f.text)], `assembly${i}.gbr`, { type: 'text/plain' }))
   const result = await read(named)
   const sides = new Map(result.layers.map((l, i) => [l.id, usable[i]?.side]))
   return assemblyFromRead(result, (l) => sides.get(l.id))

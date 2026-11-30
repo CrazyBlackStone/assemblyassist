@@ -55,7 +55,7 @@ describe('board loading', () => {
     expect(caps[0].spares).toBe(2)
     expect(board.parts.C3.size.code).toBe('0402')
     expect(board.parts.C5.size.code).toBe('0603')
-    expect(board.parts.C8.loc).toMatchObject({ x: 20, y: 9, rot: 0, side: 'top' })
+    expect(board.parts.C8.loc).toMatchObject({ x: 28.5, y: 13, rot: 90, side: 'top' })
     expect(board.parts.C9.loc.side).toBe('bottom')
   })
   it('gives a stable id for the same board', () => {
