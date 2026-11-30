@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { useHashRoute } from './lib/router.js'
 import { useStore } from './lib/store.js'
-import { project, openProject, loadWorkspace } from './state/projects.js'
-import { ui } from './state/ui.js'
+import { project, openProject, loadWorkspace, saveProject } from './state/projects.js'
+import { ui, toast as showToast } from './state/ui.js'
 import { onPhoneMessage, configurePhone, startHost } from './lib/pairing/pairing.js'
 import { handleClip, handleUtterance } from './lib/voice/controller.js'
-import { ensureDemo } from './lib/projects/load.js'
+import { ensureDemo, regenerateIfStale } from './lib/projects/load.js'
 import { refreshCatalog } from './lib/ai/catalog.js'
 import { Workspace } from './screens/Workspace.jsx'
 import { Setup } from './screens/Setup.jsx'
@@ -37,7 +37,17 @@ export default function App() {
   }, [route.path])
 
   useEffect(() => {
-    if (projectId) openProject(projectId).then((x) => !x && navigate('/'))
+    if (projectId)
+      openProject(projectId).then(async (x) => {
+        if (!x) return navigate('/')
+        // Saved by an older version: regenerate from the saved files so it gets the fixes.
+        const fresh = await regenerateIfStale(x).catch(() => null)
+        if (fresh && project.get()?.id === fresh.id) {
+          project.set(fresh)
+          await saveProject(fresh)
+          showToast('Board regenerated with the latest fixes')
+        }
+      })
     else project.set(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId])

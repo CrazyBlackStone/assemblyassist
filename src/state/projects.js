@@ -118,7 +118,6 @@ function withHistory(p, label) {
 
 const pending = (status, ref) => !status[ref]
 
-/** The side the current part is on (where the board should be facing up). */
 /** The side being built: the current part's; once everything is done, the side the build ended on. */
 export const currentSide = (p) => {
   if (p?.board && p.current) return sideOf(p.board, p.current)

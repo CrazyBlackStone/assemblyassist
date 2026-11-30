@@ -13,6 +13,11 @@ import { demoBoardText } from '../../data/demoBoard.js'
  * Returns { project, errors: { gerber?, bom?, cpl? }, notes: [] }.
  * The build order and progress reset only when the BOM or CPL changed.
  */
+// Bump when reading or drawing uploaded files changes in a way saved projects should get:
+// opening an older project then regenerates it from its saved files (see regenerateIfStale).
+// 2: Allegro header blocks no longer lose pads; netlist pin names like A12; assembly outlines.
+export const RENDER_VERSION = 2
+
 export async function rebuild(project, { bomChanged = true } = {}) {
   const errors = {}
   const notes = []
@@ -65,7 +70,20 @@ export async function rebuild(project, { bomChanged = true } = {}) {
   }
   if (cpl && !board.hasLocations) errors.cpl = 'No positions matched the BOM.'
   notes.push(...board.warnings.filter((w) => !notes.includes(w)))
-  return { project: p, errors, notes }
+  return { project: { ...p, renderVersion: RENDER_VERSION }, errors, notes }
+}
+
+/**
+ * A project saved by an older version of the app is regenerated from its own saved files: in
+ * full when nothing has been placed yet, otherwise only the drawing and pads (progress kept).
+ * Returns the new project, or null when nothing needed doing.
+ */
+export async function regenerateIfStale(p) {
+  if (!p || p.demo || (p.renderVersion ?? 1) >= RENDER_VERSION) return null
+  if (!p.files?.gerbers?.length && !p.files?.cpl && !p.files?.bom) return null
+  const fresh = !Object.keys(p.status ?? {}).length
+  const { project } = await rebuild(p, { bomChanged: fresh })
+  return project
 }
 
 /** Part bodies from the assembly drawing, when the upload has one (sizes refreshed to match). */
