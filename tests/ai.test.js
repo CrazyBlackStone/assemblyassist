@@ -71,7 +71,39 @@ describe('assistant', () => {
 
 describe('order suggestion', () => {
   it('simulated plan validates and covers every part', () => {
-    const { data } = Order.validate(board, JSON.parse(Order.simulate(board)))
+    const { data } = Order.validate(board, Order.simulate(board))
     expect(data.categories.flatMap((c) => c.refs)).toHaveLength(23)
+  })
+  it('reads the model\'s own blocks and keeps its order inside each one', () => {
+    const g100n = board.parts.C3.group // 100nF 0402: C3, C4, C9
+    const text = [
+      'Here is my plan:',
+      '',
+      '**BLOCK: Regulator corner**',
+      'WHY: Power first so the board can be tested early',
+      'PARTS: U2, C2, D3',
+      '',
+      'BLOCK: Decoupling',
+      'WHY: Tiny caps around the chip',
+      `PARTS: ${g100n}, C8,`,
+      'R3-R4',
+      '',
+      'Block - Everything big',
+      'Why: the chip',
+      'Parts: U1 R16 R17',
+    ].join('\n')
+    const { data, issues } = Order.validate(board, text)
+    const front = data.categories.filter((c) => c.side === 'top')
+    expect(front.map((c) => c.name).slice(0, 3)).toEqual(['Regulator corner', 'Decoupling', 'Everything big'])
+    expect(front[0].refs).toEqual(['U2', 'C2', 'D3']) // the model's order, not re-sorted
+    expect(front[1].refs).toEqual(['C3', 'C4', 'C8', 'R3', 'R4']) // group and range expanded; C9 is on the back
+    expect(issues.join(' ')).toMatch(/R16, which is not on this board/)
+    expect(issues.join(' ')).toMatch(/left out/)
+    expect(new Set(data.categories.flatMap((c) => c.refs)).size).toBe(23)
+  })
+  it('still accepts JSON answers', () => {
+    const { data } = Order.validate(board, { categories: [{ name: 'All', refs: ['U1'], groups: [board.parts.R1.group] }] })
+    const all = data.categories.find((c) => c.name === 'All' && c.side === 'top')
+    expect(all.refs).toEqual(['R1', 'R2', 'U1'])
   })
 })

@@ -3,10 +3,10 @@ import { useStore } from '../lib/store.js'
 import { ui, setUi } from '../state/ui.js'
 import { usage, failureLog, feedback, costSummary, formatUsd, failuresToCsv, callsToCsv, download } from '../state/logs.js'
 import { catalog } from '../lib/ai/catalog.js'
-import { TASKS, STT, hasProvider } from '../config/ai.js'
+import { TASKS, STT, TTS, hasProvider } from '../config/ai.js'
 
 const KIND = { 'marked-wrong': 'Marked wrong', timeout: 'Timed out', error: 'Failed', 'invalid-output': 'Unreadable', corrected: 'App corrected' }
-const TYPES = [...Object.entries(TASKS).map(([k, t]) => [k, t.label, t.modality]), ['stt', STT.label, STT.modality]]
+const TYPES = [...Object.entries(TASKS).map(([k, t]) => [k, t.label, t.modality]), ['stt', STT.label, STT.modality], ['tts', TTS.label, TTS.modality]]
 
 /** Cost per call type, model replacements, and the failure log with exports. */
 export function LogSheet() {

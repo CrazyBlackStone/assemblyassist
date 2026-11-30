@@ -33,7 +33,12 @@ Workspace (projects) → Setup (files, options, phone, order) → Build (rail ·
   - **Small parts:** smallest first.
   - **Tall & through-hole:** last.
 
-  Value groups stay together inside a stage (one reel at a time). The AI suggestion gets the same measured facts and principle. "Capacitors next" still works by voice: it moves those parts, on the current side, right after the current one.
+  Value groups stay together inside a stage (one reel at a time).
+- **AI order: the model's own blocks.** The suggestion is not tied to those stages. It gets every part with the measured facts and the team's advice (large or difficult first, tall last). It defines its own blocks in plain text (`BLOCK: … / WHY: … / PARTS: U1, C3, g7`), and the app parses them.
+  - Group ids (g7) stand for whole value groups.
+  - The app keeps the model's order inside each block.
+  - It only drops parts that don't exist, appends forgotten ones, and splits blocks by side.
+- **Models by benchmark, cheap and current.** See `src/config/ai.js` for the numbers. Speech in and out also go through OpenRouter: gemini-3.5-flash-lite transcribes, and gpt-audio-mini speaks, streamed, with the browser voice as fallback. "Capacitors next" still works by voice: it moves those parts, on the current side, right after the current one.
 - **Stale pages after a deploy** (`src/lib/freshImport.js`). On-demand code is loaded right after start, a stale page reloads once, and Setup explains instead of "failed to fetch dynamically imported module".
 - **Front and back.** Each category belongs to one side; the build does one side, then asks you to flip the board. The back goes first only when it has nothing but low SMD parts and the front has something tall. Camera calibration is kept per side.
 - **Files are identified by content.** Tools name layers differently (Allegro `TOP.art`, Altium `.GTL`, KiCad `-F_Cu.gbr`), so headers come first and names second.

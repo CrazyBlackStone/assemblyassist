@@ -131,8 +131,9 @@ export async function callModel({ task, messages, signal, simulate }) {
 /**
  * call -> extract JSON -> validate. Logs failures and what the UI fell back to.
  * validate(value) returns { data, issues } (issues: corrections the app made) or throws.
+ * format 'text': the answer is plain text in the task's own format; validate gets the text.
  */
-export async function runTask({ task, messages, signal, simulate, validate, inputSummary, fallbackAction }) {
+export async function runTask({ task, messages, signal, simulate, validate, inputSummary, fallbackAction, format = 'json' }) {
   let text
   let meta
   try {
@@ -144,7 +145,7 @@ export async function runTask({ task, messages, signal, simulate, validate, inpu
     }
     return { ok: false, kind, error: e.message }
   }
-  const parsed = extractJson(text)
+  const parsed = format === 'text' ? { ok: Boolean(String(text ?? '').trim()), value: text, error: 'Empty response' } : extractJson(text)
   if (!parsed.ok) {
     logFailure({ task, model: meta.model, kind: 'invalid-output', inputSummary, modelSaid: text, uiAction: fallbackAction })
     return { ok: false, kind: 'invalid-output', error: `${parsed.error}.`, meta, raw: text }

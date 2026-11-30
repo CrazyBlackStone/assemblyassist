@@ -93,7 +93,7 @@ const uid = () => Math.random().toString(36).slice(2, 7)
  * Check a proposed plan against the board: every part exactly once. Unknown refs are
  * dropped, duplicates keep their first position, missing parts go into a final category.
  */
-export function validatePlan(board, categories, source) {
+export function validatePlan(board, categories, source, { keepOrder = false } = {}) {
   const issues = []
   if (!Array.isArray(categories) || categories.length === 0) return { plan: null, issues: ['The plan had no categories.'] }
   const seen = new Set()
@@ -113,7 +113,7 @@ export function validatePlan(board, categories, source) {
       seen.add(ref)
       refs.push(ref)
     }
-    if (refs.length) clean.push({ id: `cat_${i + 1}_${uid()}`, name: String(c?.name ?? `Group ${i + 1}`).slice(0, 40), reason: String(c?.reason ?? '').slice(0, 160), refs: orderWithinCategory(board, refs) })
+    if (refs.length) clean.push({ id: `cat_${i + 1}_${uid()}`, name: String(c?.name ?? `Group ${i + 1}`).slice(0, 40), reason: String(c?.reason ?? '').slice(0, 160), refs: keepOrder ? refs : orderWithinCategory(board, refs) })
   })
   const missing = board.groups.flatMap((g) => g.refs).filter((r) => !seen.has(r))
   if (missing.length) {

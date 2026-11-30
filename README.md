@@ -78,12 +78,15 @@ Footprints named `Library:Footprint` (KiCad) also load the real KiCad 3D model f
 
 All model calls go through one provider layer (`src/lib/ai/provider.js`). Models, timeouts and prices are set in `src/config/ai.js`. Nothing about keys or models appears in the app.
 
-| Call | Modality | What the app checks | When it fails |
-| --- | --- | --- | --- |
-| Speech to text | speech | n/a (shown, can be marked "misheard") | browser recognizer, then buttons |
-| Placement check | image | low confidence never shows "no problem"; listed issues force "problem"; non-polarized parts can't be "flipped"; solder issues ignored when the check is off | "not checked"; check by eye |
-| Voice assistant | language | every ref and category must exist; advice must cite a technique-library entry | "say that again" |
-| Order suggestion | language | every part exactly once; invented parts removed | current order kept |
+| Call | Model (via OpenRouter) | Modality | What the app checks | When it fails |
+| --- | --- | --- | --- | --- |
+| Speech to text | gemini-3.5-flash-lite | speech in | n/a (shown, can be marked "misheard") | browser recognizer, then buttons |
+| Spoken replies | gpt-audio-mini, streamed | speech out | n/a | browser voice |
+| Placement check | gemini-2.5-flash | image | low confidence never shows "no problem"; listed issues force "problem"; non-polarized parts can't be "flipped"; solder issues ignored when the check is off | "not checked"; check by eye |
+| Voice assistant | gemini-2.5-flash-lite | language | every ref and category must exist; advice must cite a technique-library entry | "say that again" |
+| Order suggestion | gemini-3.5-flash-lite | language | the model defines its own blocks (`BLOCK / WHY / PARTS`); invented parts are dropped, left-out parts added at the end, blocks split by side | current order kept |
+
+The models were chosen by benchmark among cheap, current models, on the app's own prompts. The numbers are in `src/config/ai.js`.
 
 Every AI result carries an **AI** badge (**SIM** when simulated) and a thumbs-down that writes to the failure log. Timeouts, errors, unreadable answers and app corrections are logged automatically. The cost chip in the top bar is always visible, and opens the cost breakdown and failure log with JSON/CSV export.
 

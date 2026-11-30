@@ -353,6 +353,7 @@ function OrderSection({ p, picked, onPick }) {
       messages: OrderPlan.buildMessages(p.board),
       simulate: () => OrderPlan.simulate(p.board),
       validate: (v) => OrderPlan.validate(p.board, v),
+      format: 'text',
       inputSummary: OrderPlan.inputSummary(p.board),
       fallbackAction: 'Kept the current order.',
     })

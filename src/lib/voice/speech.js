@@ -1,3 +1,4 @@
+import { speakAI, canSpeakAI, isSpeakingAI, stopAI } from './tts.js'
 // Thin wrappers over the browser Web Speech API (speech in) and speechSynthesis (speech out).
 // These run in the browser and are free; they are not routed through the model provider.
 
@@ -66,11 +67,28 @@ export function listen({ continuous = false, onResult, onState, onError }) {
 let lastSpoken = ''
 let speaking = false
 /** True while the app is talking, so hands-free capture can ignore its own voice. */
-export const isSpeaking = () => speaking || (canSpeak() && window.speechSynthesis.speaking)
+export const isSpeaking = () => speaking || isSpeakingAI() || (canSpeak() && window.speechSynthesis.speaking)
 
+/**
+ * Say something. The AI voice (OpenRouter's audio model) is used when configured; if it can't
+ * speak (no provider, network error, no audio in time) the browser's voice says it instead.
+ */
 export function speak(text, { rate = 1, enabled = true } = {}) {
   lastSpoken = text
-  if (!enabled || !canSpeak() || !text) return
+  if (!enabled || !text) return
+  if (canSpeak()) window.speechSynthesis.cancel()
+  if (canSpeakAI()) {
+    speakAI(text).then((ok) => {
+      if (!ok && lastSpoken === text) browserSpeak(text, rate)
+    })
+    return
+  }
+  browserSpeak(text, rate)
+}
+
+function browserSpeak(text, rate) {
+  if (!canSpeak()) return
+  stopAI()
   window.speechSynthesis.cancel()
   const u = new SpeechSynthesisUtterance(text)
   u.rate = rate

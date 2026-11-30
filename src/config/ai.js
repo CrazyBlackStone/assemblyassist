@@ -75,8 +75,11 @@ export const TASKS = {
 }
 
 /**
- * Speech to text. The first entry whose provider has a key is used; with none, the
- * browser's built-in recognizer is the fallback.
+ * Speech to text, through OpenRouter. Benchmarked on 24 spoken build commands, scored by whether
+ * the app's command parser reads the transcript like the original: gemini-3.5-flash-lite 23/24
+ * at ~0.8 s (its miss was harmless: "go to U2" -> "go to YouTube", not a command);
+ * qwen3.8-omni-flash 24/24 at ~1.8 s is the more accurate, slower alternative.
+ * The first entry whose provider has a key is used; with none, the browser's recognizer is the fallback.
  *  - 'transcriptions': OpenAI-compatible /audio/transcriptions (OpenAI, Groq, ...)
  *  - 'chat-audio': a chat model that accepts audio input, via OpenRouter
  */
@@ -86,8 +89,23 @@ export const STT = {
   timeoutMs: 15000,
   engines: [
     { provider: 'openai', kind: 'transcriptions', model: 'gpt-4o-mini-transcribe', pricePerMinute: 0.003 },
-    { provider: 'openrouter', kind: 'chat-audio', model: 'google/gemini-2.5-flash' },
+    { provider: 'openrouter', kind: 'chat-audio', model: 'google/gemini-3.5-flash-lite' },
   ],
+}
+
+/**
+ * Spoken replies (speech out): OpenRouter's audio-output model, streamed as 24 kHz 16-bit PCM
+ * so playback starts after about half a second (~$0.0005 per sentence; repeated phrases are
+ * cached). The browser's voice is the fallback.
+ */
+export const TTS = {
+  label: 'Spoken replies',
+  modality: 'speech',
+  provider: 'openrouter',
+  model: 'openai/gpt-audio-mini',
+  voice: 'alloy',
+  sampleRate: 24000,
+  timeoutMs: 8000,
 }
 
 /** Fallback prices (USD per 1M tokens) when the provider reports no cost. Unknown stays "unknown". */
