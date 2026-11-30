@@ -101,6 +101,15 @@ describe('order suggestion', () => {
     expect(issues.join(' ')).toMatch(/left out/)
     expect(new Set(data.categories.flatMap((c) => c.refs)).size).toBe(23)
   })
+  it('a part named on its own moves out of its group instead of counting twice', () => {
+    const g = board.parts.R1.group // 10k 0603: R1, R2
+    const text = `BLOCK: Resistors\nWHY: one reel\nPARTS: ${g}, ${g}\n\nBLOCK: Later\nWHY: next to the switch\nPARTS: R2`
+    const { data, issues } = Order.validate(board, text)
+    const cat = (name) => data.categories.find((c) => c.name === name && c.side === 'top').refs
+    expect(cat('Resistors')).toEqual(['R1'])
+    expect(cat('Later')).toEqual(['R2'])
+    expect(issues.join(' ')).not.toMatch(/twice/)
+  })
   it('still accepts JSON answers', () => {
     const { data } = Order.validate(board, { categories: [{ name: 'All', refs: ['U1'], groups: [board.parts.R1.group] }] })
     const all = data.categories.find((c) => c.name === 'All' && c.side === 'top')

@@ -35,7 +35,8 @@ export function buildMessages(board) {
     'General advice from the team: large or difficult parts usually go first, while nothing is in the way, and tall parts last;',
     'but arrange the parts as you judge best for this board.',
     'Blocks are in build order, and parts inside a block are in placement order.',
-    'Use only references from the list, copied exactly. A group id (g3) means every part of that value group.',
+    'Use only references from the list, copied exactly. A group id (g3) means every part of that value group;',
+    'to place one part of a group somewhere else, name that part where you want it and the group id covers the rest.',
     'Every part exactly once. The app builds one side at a time: it keeps your order but separates front and back parts.',
     'Reply in exactly this format and nothing else, with a blank line between blocks:',
     'BLOCK: short name',
@@ -114,12 +115,21 @@ export function validate(board, value) {
   if (!blocks.length) throw new Error('Plan unusable: no blocks found in the answer.')
   const byGroup = new Map(board.groups.map((g) => [g.id.toLowerCase(), g]))
   const notes = []
+  // A part named on its own is placed where it is named; a group id covers the rest of its
+  // group. So "g7" in one block and "R29" (a member of g7) in another moves R29, rather than
+  // listing it twice. A group named twice only counts once.
+  const isGroup = (item) => byGroup.has(String(item).toLowerCase())
+  const named = new Set(blocks.flatMap((b) => b.items.filter((i) => !isGroup(i)).flatMap((i) => expandRange(i) ?? [String(i).toUpperCase()])))
+  const coveredByGroup = new Set()
   const categories = blocks.map((b) => {
     const refs = []
     for (const item of b.items) {
       const g = byGroup.get(String(item).toLowerCase())
-      if (g) refs.push(...g.refs)
-      else if (/^g\d+$/i.test(item)) notes.push(`"${b.name}" listed group ${item}, which is not on this board. Removed.`)
+      if (g) {
+        const rest = g.refs.filter((r) => !named.has(r) && !coveredByGroup.has(r))
+        rest.forEach((r) => coveredByGroup.add(r))
+        refs.push(...rest)
+      } else if (/^g\d+$/i.test(item)) notes.push(`"${b.name}" listed group ${item}, which is not on this board. Removed.`)
       else refs.push(...(expandRange(item) ?? [item]))
     }
     return { name: b.name, reason: b.reason, refs }
