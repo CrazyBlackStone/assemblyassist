@@ -34,6 +34,14 @@ export const hasProvider = (p) => (PROXY_URL ? !PROXY_PROVIDERS.length || PROXY_
  * Model per call, chosen by benchmark on the app's own prompts (Nov 2026, OpenRouter):
  *  - verify: gemini-3.5-flash-lite caught every reversed part and passed every correct one in
  *    calibrated crops (12/12, ~1.2 s, ~$0.0006 a check).
+ *  - verifySecond: a second look at polarized parts (diodes, LEDs, tantalums, chips) when the
+ *    first check says "wrong way round", can't tell for a reason other than the light, or
+ *    could not see the board's printed mark. Benchmarked on 56 close-ups of diodes, LEDs,
+ *    MELFs and tantalums (clear, dim, glare, low resolution; Dec 2026), with the board's
+ *    printed mark read and compared by the app: gemini-3.8-flash with low reasoning read
+ *    every printed mark (54/54) and gave no wrong answer (~3.8 s, ~$0.002). claude-sonnet-5.5
+ *    read 48/54 at ~$0.004; claude-haiku-5.5 49/54 at ~$0.0003 but missed one reversed part;
+ *    the first model reads 44/54, so it runs first and this one only when needed.
  *  - assistant: deepseek-v4.1-flash: right action every time (12/12), ~0.8 s, ~$0.00014.
  *  - orderPlan: claude-haiku-5.5. On a 73-part board: no invented or missing parts, hard ICs
  *    first, tall parts last, ~9 s, ~$0.002 a plan. gemini-3.5-flash-lite was faster but
@@ -52,6 +60,17 @@ export const TASKS = {
     timeoutMs: 40000,
     maxTokens: 500,
     temperature: 0,
+  },
+  verifySecond: {
+    label: 'Placement check, second look',
+    modality: 'image',
+    provider: 'openrouter',
+    model: 'google/gemini-3.8-flash',
+    needs: 'image',
+    timeoutMs: 40000,
+    maxTokens: 3000, // it reasons before answering
+    temperature: 0,
+    reasoning: { effort: 'low' },
   },
   assistant: {
     label: 'Voice assistant',

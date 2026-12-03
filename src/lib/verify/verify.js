@@ -74,17 +74,43 @@ export async function verifyPart({ project, ref, still, tap, signal }) {
   crops.set((s) => ({ ...s, [ref]: crop }))
   const quality = assessQuality(cropped.canvas)
   const near = neighbors(project.board, ref, 5, 4).map((n) => `${n.ref} ${n.value}`)
-  const ctx = Verify.buildContext(project.board, ref, { canonical: cropped.canonical, checkSoldering: project.settings.verifySoldering, neighbors: near, pxPerMm: cropped.cropPxPerMm ?? null })
-  const res = await runTask({
-    task: Verify.TASK,
-    signal,
-    messages: Verify.buildMessages(ctx, crop.dataUrl),
-    simulate: () => Verify.simulate(ctx),
-    validate: (v) => Verify.validate(v, ctx),
-    inputSummary: Verify.inputSummary(ctx, crop),
-    fallbackAction: 'Showed "not checked"; the user checks by eye.',
+  const ctx = Verify.buildContext(project.board, ref, {
+    canonical: cropped.canonical,
+    checkSoldering: project.settings.verifySoldering,
+    neighbors: near,
+    pxPerMm: cropped.cropPxPerMm ?? null,
+    sourcePxPerMm: cropped.pxPerMm ?? null,
   })
-  return { ...res, crop, quality, ctx }
+  const ask = (task, c, fallbackAction) =>
+    runTask({
+      task,
+      signal,
+      messages: Verify.buildMessages(c, crop.dataUrl),
+      simulate: () => Verify.simulate(c),
+      validate: (v) => Verify.validate(v, c),
+      inputSummary: Verify.inputSummary(c, crop),
+      fallbackAction,
+    })
+  const first = await ask(Verify.TASK, ctx, 'Showed "not checked"; the user checks by eye.')
+  if (!needsSecondLook(ctx, first)) return { ...first, crop, quality, ctx }
+  const second = await ask(Verify.SECOND, { ...ctx, trustBoard: true }, 'Kept the first check’s answer.')
+  if (!second.ok) return { ...first, crop, quality, ctx }
+  return { ...second, first: { data: first.data, meta: first.meta }, crop, quality, ctx }
+}
+
+const LIGHT_PROBLEMS = ['dark', 'glare', 'blurry', 'small']
+
+/**
+ * A polarized part gets a second look from a stronger model when the first check says it is
+ * the wrong way round, can't tell (unless the light or distance is the problem: that is fixed
+ * by a new photo, not a new model), or judged it without seeing the board's printed mark.
+ */
+export function needsSecondLook(ctx, r) {
+  if (!ctx.polarized || !r?.ok || r.meta?.simulated || taskConfig(Verify.SECOND).simulated) return false
+  const d = r.data
+  if (d.orientation === 'wrong') return true
+  if (d.orientation === 'unclear') return !LIGHT_PROBLEMS.includes(d.lighting)
+  return !d.boardMark
 }
 
 export const verifyTimeout = () => taskConfig(Verify.TASK).timeoutMs

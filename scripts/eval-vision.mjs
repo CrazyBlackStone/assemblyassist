@@ -5,6 +5,8 @@
 //   OPENROUTER_API_KEY=sk-or-... npm run eval:vision
 //   npm run eval:vision -- --dry-run                   # no key: simulated answers (tests the script)
 //   MODEL=some/vision-model npm run eval:vision
+//   MODEL=google/gemini-3.8-flash REASONING=low npm run eval:vision   # the second-look model
+//   BASE_URL=https://your-proxy/ai/openrouter npm run eval:vision     # a proxy that adds the key itself
 //   BASE_URL=https://api.openai.com/v1 API_KEY=sk-... MODEL=gpt-4o-mini npm run eval:vision
 //
 // Output: test-set/results/<timestamp>.csv and .json, plus a summary printed here.
@@ -25,10 +27,12 @@ const dryRun = args.includes('--dry-run')
 const manifestPath = resolve(root, args.find((a) => !a.startsWith('--')) ?? 'test-set/manifest.json')
 const baseUrl = (process.env.BASE_URL ?? 'https://openrouter.ai/api/v1').replace(/\/$/, '')
 const apiKey = process.env.API_KEY ?? process.env.OPENROUTER_API_KEY
+const viaProxy = Boolean(process.env.BASE_URL) && !apiKey
+const reasoning = process.env.REASONING ? { reasoning: { effort: process.env.REASONING } } : {}
 const model = process.env.MODEL ?? TASKS.verify.model
 const timeoutMs = Number(process.env.TIMEOUT_MS ?? TASKS.verify.timeoutMs)
 
-if (!dryRun && !apiKey) {
+if (!dryRun && !apiKey && !viaProxy) {
   console.error('Set OPENROUTER_API_KEY (or API_KEY + BASE_URL), or pass --dry-run.')
   process.exit(1)
 }
@@ -44,6 +48,18 @@ function contextFor(item) {
     size: describeFootprint(item.footprint ?? '').label,
     polarized: Boolean(item.polarized),
     markLabel: item.marking === 'pin1' ? 'pin-1 dot or notch' : marking,
+    markType: !item.polarized ? null : item.marking === 'pin1' ? 'pin1' : item.marking === 'tantalum' ? 'plus' : item.marking === 'electrolytic' ? 'minus' : 'cathode',
+    kind: !item.polarized
+      ? null
+      : item.marking === 'pin1'
+        ? 'pin1'
+        : item.marking === 'tantalum' || item.marking === 'electrolytic'
+          ? item.marking
+          : /LED/i.test(`${item.footprint} ${item.value}`)
+            ? 'led'
+            : /MELF/i.test(item.footprint ?? '')
+              ? 'melf'
+              : 'diode',
     // Set markWhere ("left", "top-left", ...) when the photo is cropped and turned to the
     // part's reference orientation, as the app does once the camera is calibrated.
     markWhere: item.markWhere ?? null,
@@ -61,8 +77,8 @@ async function callVision(messages) {
     const res = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       signal: ctrl.signal,
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, 'X-Title': 'PARVIS eval' },
-      body: JSON.stringify({ model, messages, max_tokens: TASKS.verify.maxTokens, temperature: 0, usage: { include: true } }),
+      headers: viaProxy ? { 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, 'X-Title': 'PARVIS eval' },
+      body: JSON.stringify({ model, messages, max_tokens: process.env.REASONING ? 3000 : TASKS.verify.maxTokens, temperature: 0, usage: { include: true }, ...reasoning }),
     })
     const json = await res.json().catch(() => null)
     if (!res.ok) throw new Error(`${res.status} ${json?.error?.message ?? res.statusText}`)

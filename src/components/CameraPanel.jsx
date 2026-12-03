@@ -6,7 +6,7 @@ import { pairing, startHost, pairUrl } from '../lib/pairing/pairing.js'
 import { ui } from '../state/ui.js'
 import { currentSide } from '../state/projects.js'
 import { crops } from '../lib/verify/verify.js'
-import { closeCheck, confirmCheck, checkPart, closeReview } from '../lib/verify/flow.js'
+import { closeCheck, confirmCheck, checkPart, closeReview, hintText } from '../lib/verify/flow.js'
 import { startAlign, alignmentFor, followBoard, tracking, resetFollow } from '../lib/verify/align.js'
 import { AlignBoard, LiveOutline, useVideoRect } from './BoardOverlay.jsx'
 import { setUi } from '../state/ui.js'
@@ -147,7 +147,7 @@ export function CameraPanel({ project }) {
         </div>
       )}
 
-      {u.check && u.check.status !== 'tap' && <CheckCard check={u.check} project={project} />}
+      {u.check && u.check.status !== 'tap' && <CheckCard check={u.check} project={project} torch={torch} source={source} />}
       {u.review && <ReviewCard review={u.review} />}
     </section>
   )
@@ -197,7 +197,7 @@ function Verdict({ label, state }) {
   )
 }
 
-function CheckCard({ check, project }) {
+function CheckCard({ check, torch, source }) {
   const crop = useStore(crops, (s) => s[check.ref])
   const r = check.result
   const d = r?.ok ? r.data : null
@@ -213,7 +213,7 @@ function CheckCard({ check, project }) {
         {busy && (
           <div className="card-row">
             <div className="spinner" />
-            <span className="muted">{check.status === 'capturing' ? 'Taking photo…' : 'Checking…'}</span>
+            <span className="muted">{check.status === 'capturing' ? (check.note ? `${check.note}, taking photo…` : 'Taking photo…') : 'Checking…'}</span>
             <span className="spacer" />
             <button className="btn sm plain" onClick={closeCheck}>
               Cancel
@@ -246,17 +246,30 @@ function CheckCard({ check, project }) {
               <Verdict label="Orientation" state={d.orientation} />
               <Verdict label="Solder" state={d.soldering} />
             </div>
-            {d.verdict === 'unclear' && <div className="muted">Move closer or add light, then retake.</div>}
+            {d.verdict === 'unclear' && <div className="muted">{hintText(d.hint, torch)}</div>}
+            {d.verdict !== 'unclear' && d.why === 'matches-board' && <div className="faint t-footnote">Compared with the board’s printed mark.</div>}
+            {d.why === 'design-differs' && <div className="muted t-footnote">Compared with the board’s printed mark. The design file has this part the other way round: worth a look at its footprint.</div>}
             {d.verdict === 'ok' && <div className="muted">Confirm with your own eyes.</div>}
             <div className="card-row">
               <button className="btn icon" onClick={() => checkPart(check.ref)} aria-label="Retake">
                 <Icon name="retake" />
               </button>
+              {d.verdict === 'unclear' && torch?.supported && (d.hint === 'light' ? !torch.on : d.hint === 'glare' && torch.on) && (
+                <button
+                  className="btn sm"
+                  onClick={async () => {
+                    await switchTorch(source, !torch.on)
+                    setTimeout(() => checkPart(check.ref, { relit: true }), 1200)
+                  }}
+                >
+                  <Icon name="flashlight" /> {torch.on ? 'Light off & retake' : 'Light on & retake'}
+                </button>
+              )}
               <MarkWrong
                 task="verify"
                 meta={r.meta}
                 inputSummary={`Crop of ${check.ref} (${crop?.width}px${crop?.canonical ? ', rotated to reference' : ''})`}
-                modelSaid={`${d.verdict}: orientation ${d.orientation}, solder ${d.soldering}, ${d.confidence}; ${d.issues.map((i) => `${i.type} ${i.where}`).join('; ')} — ${d.observed}`}
+                modelSaid={`${d.verdict}: orientation ${d.orientation} (part mark ${d.partMark ?? 'not seen'}, board mark ${d.boardMark ?? 'not seen'}, light ${d.lighting}), solder ${d.soldering}, ${d.confidence}; ${d.issues.map((i) => `${i.type} ${i.where}`).join('; ')} — ${d.observed}${r.first ? ` [second look; first said ${r.first.data.verdict}]` : ''}`}
                 uiAction={`Showed "${head[1]}" over the video and asked the user to confirm.`}
                 options={['Actually fine', 'Missed a problem', 'Wrong problem', 'Photo unusable']}
               />

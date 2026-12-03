@@ -94,7 +94,8 @@ All model calls go through one provider layer (`src/lib/ai/provider.js`). Models
 | --- | --- | --- | --- | --- |
 | Speech to text | gemini-3.5-flash-lite | speech in | n/a (shown, can be marked "misheard") | browser recognizer, then buttons |
 | Spoken replies | gpt-audio-mini, streamed | speech out | n/a | browser voice |
-| Placement check | gemini-3.5-flash-lite | image | low confidence never shows "no problem"; listed issues force "problem"; non-polarized parts can't be "flipped"; solder issues ignored when the check is off | "not checked"; check by eye |
+| Placement check | gemini-3.5-flash-lite | image | the model reports where it sees the part's and the board's polarity marks and the app decides the orientation; "wrong way round" needs a mark seen on the other side; low confidence never shows "no problem"; listed issues force "problem"; non-polarized parts can't be "flipped"; solder issues ignored when the check is off | "not checked"; check by eye |
+| Placement check, second look | gemini-3.8-flash (low reasoning) | image | polarized parts only, when the first check says "wrong way round", can't tell (not because of the light) or didn't see the board's printed mark; same rules, and the board's printed mark wins over the design file | the first check's answer |
 | Voice assistant | deepseek-v4.1-flash | language | every ref and category must exist; advice must cite a technique-library entry | "say that again" |
 | 3D model check | claude-haiku-5.5 | language | a picked model must exist in the library, and must then fit the pads by measurement; left-out answers keep the downloaded model | downloaded models, still measured |
 | Order suggestion | claude-haiku-5.5 | language | the model defines its own blocks (`BLOCK / WHY / PARTS`); invented parts are dropped, left-out parts added at the end, blocks split by side | current order kept |
@@ -121,7 +122,11 @@ The camera panel draws the board over the video. To line it up, the app shows th
 
 While you build, the app follows the board: small patches of it are tracked about twice a second. A nudged board is followed; if the board has gone (moved far, or a hand stayed over it), it is searched for again, and if it can't be found the outline turns red and asks you to re-align. Each side has its own alignment (the back is the board turned over left to right). If the side facing the camera is not the one being built, the app says so.
 
-Each check crops just that part from a full-resolution frame, sized to its footprint and turned to the part's reference orientation, so the prompt can say exactly where the pin-1 or cathode mark must be. The board is re-synced right before the photo. Nothing from the camera is stored: frames are compared in memory and dropped.
+Each check crops just that part from a full-resolution frame, sized to its footprint and turned to the part's reference orientation, so the app knows exactly where the pin-1 or cathode mark must be. The board is re-synced right before the photo. Nothing from the camera is stored: frames are compared in memory and dropped.
+
+**How polarity is judged.** The model is not told which side the mark should be on (told, models tend to "see" it there). It reports where it sees the part's own mark (cathode stripe, LED dot or line, MELF ring, tantalum + stripe, pin-1 dot) and where the board's printed mark is, plus how good the light is. The app compares them with the design: the part's mark on the expected side is "correct", on the other side "wrong way round", and not seen is "can't tell", never "wrong". If the board's printed mark disagrees with the design file (a library whose pin 1 is an LED's anode, for example), the first check says "can't tell"; the second look goes by the board and says the design file differs. On 56 test close-ups (diodes, LEDs, MELFs, tantalums; clear, dim, glare and low resolution), the old prompt called 5 reversed parts correct and 4 correct parts reversed; the new two-step check got 54 right, none wrong, and 2 LEDs under glare "can't tell". These were rendered close-ups, not photos: add real ones to the test set below.
+
+**When it can't tell.** The check says what would help: more light, less glare, hold still, move closer, or check the reel (many LEDs mark the cathode only underneath). When the light is the problem and the camera has a flashlight, PARVIS switches it on (or off, for glare), waits for the exposure to settle and checks again once; the final review does the same for every part it couldn't read. Without a flashlight it suggests a desk lamp.
 
 ## Files the team owns
 
@@ -132,7 +137,7 @@ Each check crops just that part from a full-resolution frame, sized to its footp
 OPENROUTER_API_KEY=sk-or-... npm run eval:vision
 ```
 
-It reports verdict accuracy, orientation accuracy, missed flips and problems, false alarms and the can't-tell rate.
+It reports verdict accuracy, orientation accuracy, missed flips and problems, false alarms and the can't-tell rate. `MODEL=google/gemini-3.8-flash REASONING=low` tests the second-look model; `BASE_URL=<proxy>/ai/openrouter` runs it through the proxy without a key.
 
 - `scripts/make-demo-gerbers.mjs` regenerates the demo board's Gerbers from its BOM/CPL.
 
