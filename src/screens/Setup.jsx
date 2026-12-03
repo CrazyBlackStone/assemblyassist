@@ -12,7 +12,7 @@ import * as OrderPlan from '../lib/ai/tasks/orderPlan.js'
 import { useAiTask } from '../lib/ai/useAiTask.js'
 import { runTask } from '../lib/ai/provider.js'
 import * as ModelCheck from '../lib/ai/tasks/modelCheck.js'
-import { prepareModels, modelsCurrent } from '../lib/models/prepare.js'
+import { prepareModels, modelsCurrent, boardBox } from '../lib/models/prepare.js'
 import { loadModelIndex } from '../lib/models/kicad.js'
 import { BomList } from '../components/BomList.jsx'
 import { CostChip } from '../components/BuildChrome.jsx'
@@ -385,7 +385,7 @@ function ModelsSection({ p }) {
         })
         return r.ok ? { data: r.data, issues: r.issues, meta: r.meta } : null
       }
-      const res = await prepareModels(b, { aiCheck, onStep: (step) => mine() && setRun((r) => ({ ...r, step })) })
+      const res = await prepareModels(b, { aiCheck, outline: boardBox(project.get()?.render), onStep: (step) => mine() && setRun((r) => ({ ...r, step })) })
       if (!mine()) return
       if (project.get()?.board === b) dispatch({ type: 'set-models', board: res.board, models: res.models })
       setRun({ status: 'idle', step: null, error: null })

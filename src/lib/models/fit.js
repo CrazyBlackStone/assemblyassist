@@ -87,10 +87,11 @@ const dims = (w, h) => `${fmt(w)} × ${fmt(h)} mm`
  * Check one model against one part.
  * @param box   the model's box in the part frame after its footprint's transform (mm)
  * @param g     packageGeometry(part)
- * @param opts  { native: the part's own KiCad footprint model, fpPads: that model's footprint pads, modelName }
+ * @param opts  { native: the part's own KiCad footprint model, fpPads: that model's footprint pads, modelName,
+ *                edge: the nearest board edge from the part, a unit vector in the part's frame }
  * @returns { ok, adjust: { rot, dx, dy }, reason, model: [w, h], body: [w, h] }
  */
-export function fitModel(box, part, g, { native = false, fpPads = null, modelName = '' } = {}) {
+export function fitModel(box, part, g, { native = false, fpPads = null, modelName = '', edge = null } = {}) {
   const pads = packageExtent({ ...g, body: { w: 0, h: 0, cx: g.pads[0]?.x ?? 0, cy: g.pads[0]?.y ?? 0 } })
   const body = g.body
   const strong = Boolean(g.real || g.fromFootprint || g.bodySource)
@@ -109,19 +110,57 @@ export function fitModel(box, part, g, { native = false, fpPads = null, modelNam
 
   // 2. Alignment: footprint pads onto the board's pads, else the model's box onto the body.
   let adjust = { rot: 0, dx: 0, dy: 0 }
+  const conn = ['usb', 'connector', 'fpc'].includes(g.style)
   if (!native) {
+    // Pads read from the paste layer have no holes (a USB port's shell tabs are missing): compare
+    // them with the footprint's surface pads only.
+    if (fpPads?.length && g.pads.length && !g.pads.some((p) => p.drill) && fpPads.some((p) => !p.drill)) fpPads = fpPads.filter((p) => !p.drill)
     // Only measured pads (the board's or the footprint file's) can line a model up; pads guessed
     // from a name could turn it the wrong way.
     const a = fpPads?.length && g.pads.length && (g.real || g.fromFootprint) ? alignPads(fpPads, g.pads) : null
-    const tol = Math.max(0.3, Math.min(pads.w, pads.h) * 0.15)
-    if (a && a.err <= tol) adjust = { rot: a.rot, dx: a.dx, dy: a.dy }
-    else if (a && !measuredBody) return out(false, `Its footprint's pads don't line up with this part's pads (off by ${fmt(a.err)} mm on average).`)
+    // Connectors from different makers share a land pattern only roughly; with a measured body
+    // the outline lines them up better, so the pads must then match closely.
+    const tol = Math.max(conn && !measuredBody ? 0.5 : 0.3, Math.min(pads.w, pads.h) * 0.15)
+    if (a && a.err <= tol) adjust = { rot: a.rot, dx: a.dx, dy: a.dy, byPads: true }
+    else if (a && !measuredBody && g.style === 'usb' && edge) {
+      // A port from another maker on a board known only from its Gerbers: its pads differ and its
+      // body wasn't measured, but ports sit at the board edge. Centre it on the pads and turn it
+      // so the part of the model past its pads (the opening) faces the nearest edge.
+      const fpC = centre(fpPads)
+      const has = { x: (box.minX + box.maxX) / 2 - fpC.x, y: (box.minY + box.maxY) / 2 - fpC.y }
+      let rot = a.rot
+      if (Math.hypot(has.x, has.y) > 0.5) {
+        let best = -Infinity
+        for (const r of ROTS) {
+          const v = turn(has, r)
+          const dot = (v.x * edge.x + v.y * edge.y) / Math.hypot(v.x, v.y)
+          if (dot > best + 1e-6) [best, rot] = [dot, r]
+        }
+      }
+      const bc = centre(g.pads)
+      const tc = turn(fpC, rot)
+      adjust = { rot, dx: bc.x - tc.x, dy: bc.y - tc.y, byPads: true, byEdge: true }
+    } else if (a && !measuredBody) return out(false, `Its footprint's pads don't line up with this part's pads (off by ${fmt(a.err)} mm on average).`)
     else if (a) {
-      // Another variant of the package (an ESP32-S3-WROOM-1 on an ESP32-WROOM-32 model): the pads
-      // differ, but the body was measured from the design. Keep the turn that fits the pads best
-      // (it puts the antenna or tab at the right end) and centre the model on the body.
-      const turned = moveBox(box, a.rot)
-      adjust = { rot: a.rot, dx: body.cx - (turned.minX + turned.maxX) / 2, dy: body.cy - (turned.minY + turned.maxY) / 2, byOutline: true }
+      // Another variant of the package (an ESP32-S3-WROOM-1 on an ESP32-WROOM-32 model, one
+      // maker's USB-C for another's): the pads differ, but the body was measured from the design.
+      // Turn it so it overhangs its pads the way the real body does (a connector's mouth at the
+      // board edge); otherwise keep the turn that fits the pads best. Then centre it on the body.
+      let rot = a.rot
+      const fpC = centre(fpPads)
+      const bc = centre(g.pads)
+      const want = { x: body.cx - bc.x, y: body.cy - bc.y }
+      const has = { x: (box.minX + box.maxX) / 2 - fpC.x, y: (box.minY + box.maxY) / 2 - fpC.y }
+      if (Math.hypot(want.x, want.y) > 0.5 && Math.hypot(has.x, has.y) > 0.5) {
+        let best = -Infinity
+        for (const r of ROTS) {
+          const v = turn(has, r)
+          const dot = (v.x * want.x + v.y * want.y) / (Math.hypot(v.x, v.y) * Math.hypot(want.x, want.y))
+          if (dot > best + 1e-6) [best, rot] = [dot, r]
+        }
+      }
+      const turned = moveBox(box, rot)
+      adjust = { rot, dx: body.cx - (turned.minX + turned.maxX) / 2, dy: body.cy - (turned.minY + turned.maxY) / 2, byOutline: true }
     } else {
       // No footprint pads: pick the quarter turn whose shape matches the body, then centre it.
       const same = Math.abs(Math.log((box.maxX - box.minX) / (box.maxY - box.minY) / (body.w / body.h)))
@@ -136,16 +175,23 @@ export function fitModel(box, part, g, { native = false, fpPads = null, modelNam
 
   // 3. Size: not much smaller than the body or the pads, not much bigger than both.
   const tall = g.tht || ['header', 'connector', 'usb', 'switch', 'elec', 'radial'].includes(g.style)
+  // A connector whose footprint pads match the board's (or its own KiCad model): its body was only
+  // guessed from the pad field, and a port overhangs its pads by far (a USB-C shell is 7 mm deep
+  // over a 1 mm pad row).
+  const padsDecide = (adjust.byPads || native) && conn && !measuredBody
   for (const [m, b, p, axis] of [[mw, body.w, pads.w, 'long'], [mh, body.h, pads.h, 'short']]) {
     const low = 0.6 * Math.min(b, p)
-    const high = (tall ? 2.5 : 1.5) * Math.max(b, p) + 0.6
+    const high = padsDecide ? Infinity : (tall ? 2.5 : 1.5) * Math.max(b, p) + 0.6
     if (m < low || m > high) return out(false, `The model is ${dims(mw, mh)}; the part is ${dims(body.w, body.h)} with pads over ${dims(pads.w, pads.h)} (${axis === 'long' ? 'length' : 'width'} doesn't fit).`, adjust, placed)
     // Lined up by outline only: then the outline itself must match the body closely.
-    if (adjust.byOutline && Math.abs(m - b) > 0.15 * b + 0.5) return out(false, `Its pads differ from this part's and its outline (${dims(mw, mh)}) isn't the body's (${dims(body.w, body.h)}).`, adjust, placed)
+    // Connectors vary more between makers (flanges, mid-mount): allow them more.
+    const slack = ['usb', 'connector', 'fpc'].includes(g.style) ? 0.3 : 0.15
+    if (adjust.byOutline && Math.abs(m - b) > slack * b + 0.5) return out(false, `Its pads differ from this part's and its outline (${dims(mw, mh)}) isn't the body's (${dims(body.w, body.h)}).`, adjust, placed)
   }
-  // The model must sit over the part, not beside it.
+  // The model must sit over the part, not beside it (a port lined up by its pads overhangs them).
   const off = Math.hypot((placed.minX + placed.maxX) / 2 - body.cx, (placed.minY + placed.maxY) / 2 - body.cy)
-  if (off > Math.max(0.5, 0.35 * Math.max(body.w, body.h))) return out(false, `The model sits ${fmt(off)} mm off the part's centre.`, adjust, placed)
+  if (!padsDecide && off > Math.max(0.5, 0.35 * Math.max(body.w, body.h))) return out(false, `The model sits ${fmt(off)} mm off the part's centre.`, adjust, placed)
+  if (adjust.byEdge) return out(true, `Another maker's land pattern: centred on its pads, the opening toward the board edge${adjust.rot ? ` (turned ${adjust.rot}°)` : ''}.`, adjust, placed)
   if (adjust.byOutline) return out(true, `Same outline; its pads differ a little, so it is lined up by the body${adjust.rot ? ` (turned ${adjust.rot}°)` : ''}.`, adjust, placed)
   return out(true, adjust.rot || Math.hypot(adjust.dx, adjust.dy) > 0.05 ? `Fits after ${adjust.rot ? `turning ${adjust.rot}° and ` : ''}centring on the pads.` : 'Fits the pads and body.', adjust, placed)
 }

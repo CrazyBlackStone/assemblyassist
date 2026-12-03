@@ -260,13 +260,46 @@ export function placedBox(box, ref = null) {
 let indexPromise = null
 /** The list of 3D models that can be downloaded: Map "Lib.3dshapes/Name.wrl" lowercased -> exact path. */
 export function loadModelIndex() {
-  indexPromise ??= import('../../data/kicad-models.json').then((m) => {
-    const data = m.default ?? m
-    const byLower = new Map()
-    for (const [lib, names] of Object.entries(data.libs)) for (const n of names) byLower.set(`${lib}.3dshapes/${n}.wrl`.toLowerCase(), `${lib}.3dshapes/${n}.wrl`)
-    return { byLower, libs: data.libs, commit: data.commit }
-  })
+  indexPromise ??= import('../../data/kicad-models.json').then((m) => buildIndex(m.default ?? m))
   return indexPromise
+}
+
+/**
+ * Index from the JSON list: every model path by its lowercased form without the extension.
+ * VRML wins when a model exists in both formats (it loads faster); STEP covers the rest.
+ * `libs` merges both, for searching by name.
+ */
+export function buildIndex(data) {
+  const byLower = new Map()
+  // Bare model names ("USB_C_Receptacle_GCT_USB4085"), when only one library has that name.
+  const byName = new Map()
+  const libs = {}
+  const add = (lib, n, ext) => {
+    const key = `${lib}.3dshapes/${n}`.toLowerCase()
+    if (byLower.has(key)) return
+    const path = `${lib}.3dshapes/${n}.${ext}`
+    byLower.set(key, path)
+    const bare = n.toLowerCase()
+    byName.set(bare, byName.has(bare) ? null : path)
+    ;(libs[lib] ??= []).push(n)
+  }
+  for (const [lib, names] of Object.entries(data.libs ?? {})) for (const n of names) add(lib, n, 'wrl')
+  for (const [lib, names] of Object.entries(data.step ?? {})) for (const n of names) add(lib, n, 'step')
+  return { byLower, byName, libs, commit: `${data.commit ?? ''}${data.stepCommit ? `+${data.stepCommit}` : ''}` }
+}
+
+/**
+ * The KiCad footprint a part names: "Lib:Name", or just "Name" the way KiCad's placement file
+ * (.pos) writes it, found by the model of the same name. A common misspelling is forgiven.
+ */
+export function kicadFootprint(index, footprint) {
+  const kn = kicadName(footprint)
+  if (kn) return kn
+  const bare = String(footprint ?? '').trim().replace(/receptable/gi, 'Receptacle')
+  if (!/^[A-Za-z0-9_.,+-]+$/.test(bare)) return null
+  const path = index?.byName?.get(bare.toLowerCase())
+  const m = path && /^([^/]+)\.3dshapes\/(.+)\.(wrl|step)$/.exec(path)
+  return m ? { lib: m[1], name: m[2] } : null
 }
 
 /** Exact path for a model name in any common spelling ("Lib/Name", "Lib.3dshapes/Name.step", "Lib:Name"), or null. */
@@ -274,10 +307,11 @@ export function findModel(index, name) {
   if (!name) return null
   let p = String(name).trim().replace(/^\$\{[A-Z0-9_]+\}\//, '')
   p = p.replace(/^([A-Za-z0-9_.-]+):/, '$1.3dshapes/').replace(/^([A-Za-z0-9_-]+)\/(?!.*\.3dshapes)/, '$1.3dshapes/')
-  if (!/\.(wrl|step|stp)$/i.test(p)) p += '.wrl'
-  p = p.replace(/\.(step|stp)$/i, '.wrl')
+  p = p.replace(/\.(wrl|step|stp)$/i, '')
   return index.byLower.get(p.toLowerCase()) ?? null
 }
+
+export const isStep = (path) => /\.(step|stp)$/i.test(String(path))
 
 // ---------------- fetching (cached) ----------------
 
@@ -327,12 +361,41 @@ export async function fetchFootprint(lib, name, opts) {
 
 /** Model file text (VRML), or null. */
 export async function fetchModel(path, opts) {
+  if (isStep(path)) throw new Error('STEP models are read with fetchStep')
   const file = path.split('/').map(encodeURIComponent).join('/')
   return (await getText(`${CDN_3D}/${file}`, { timeoutMs: 20000, ...opts, retries: 0 })) ?? getText(`${RAW_3D}/${file}`, { timeoutMs: 20000, ...opts })
 }
 
+const GITLAB_3D = 'https://gitlab.com/api/v4/projects/kicad%2Flibraries%2Fkicad-packages3D/repository/files'
+const stepCache = new Map()
+/** A STEP model's bytes from the current KiCad library on GitLab (cached), or null. */
+export function fetchStep(path, { timeoutMs = 30000, fetchFn = fetch } = {}) {
+  if (!stepCache.has(path)) {
+    const job = (async () => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null
+        const t = ctrl && setTimeout(() => ctrl.abort(), timeoutMs)
+        try {
+          const res = await fetchFn(`${GITLAB_3D}/${encodeURIComponent(path)}/raw?ref=master`, ctrl ? { signal: ctrl.signal } : undefined)
+          if (res.ok) return new Uint8Array(await res.arrayBuffer())
+          if (res.status === 404) return null
+        } catch {
+          // network error or timeout: try again
+        } finally {
+          if (t) clearTimeout(t)
+        }
+        await pause(1000 * (attempt + 1))
+      }
+      stepCache.delete(path)
+      return null
+    })()
+    stepCache.set(path, job)
+  }
+  return stepCache.get(path)
+}
+
 /** The footprint that goes with a model path ("Lib.3dshapes/Name.wrl" -> { lib, name }). */
 export function footprintForModel(path) {
-  const m = /^([^/]+)\.3dshapes\/(.+)\.wrl$/i.exec(path)
+  const m = /^([^/]+)\.3dshapes\/(.+)\.(wrl|step|stp)$/i.exec(path)
   return m ? { lib: m[1], name: m[2] } : null
 }

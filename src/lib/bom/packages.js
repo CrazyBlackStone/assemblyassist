@@ -595,6 +595,12 @@ function applyRealPads(g, part) {
 
 // ---------------- 3D: style and height ----------------
 
+/** USB receptacles known by maker part number only ("CONN_10118192-0002LF_AMP"): micro-B, A and C. */
+export const USB_MICRO_B = /1011819\d|1010359\d|10104110|47346|47589|105017|105133|USB30[78]\d|USB3140|ZX62/i
+export const USB_A = /67643|48037|292303|1001-011-01101|61400826021|USB10[46]\d/i
+export const USB_C = /USB4[01]\d5|CX70|1240161\d|1240154\d|1240183\d|DX07|TYPE-?C-?31-?M/i
+const USB_PART = new RegExp([USB_MICRO_B, USB_A, USB_C].map((r) => r.source).join('|'), 'i')
+
 function styleFor(g, part) {
   const p = refPrefix(part.ref)
   const fp = String(part.footprint ?? '')
@@ -611,7 +617,7 @@ function styleFor(g, part) {
   if (['soic', 'qfn', 'sot23', 'sot223'].includes(g.family)) return 'ic'
   if (p === 'D') return 'diode'
   if (g.family === 'chip2') return p === 'C' ? 'cap' : p === 'L' || p === 'FB' ? 'ind' : 'res'
-  if (/USB|CX70|TYPE.?C|HDMI|RJ45|DC.?JACK/i.test(fp)) return 'usb'
+  if (/USB|CX70|TYPE.?C|HDMI|RJ45|DC.?JACK/i.test(fp) || USB_PART.test(fp)) return 'usb'
   if (/FPC|FFC|DF56|FH12|FH19|FH26|ZIF/i.test(fp)) return 'fpc'
   if (['J', 'P', 'CN', 'CON'].includes(p)) return 'connector'
   if (['U', 'IC'].includes(p)) return 'ic'

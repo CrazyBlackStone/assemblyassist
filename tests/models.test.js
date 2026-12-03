@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { parseKicadMod, parseKicadWrl, wrlBox, placedBox, findModel, kicadName, modelPath } from '../src/lib/models/kicad.js'
+import { parseKicadMod, parseKicadWrl, wrlBox, placedBox, findModel, kicadName, kicadFootprint, modelPath, buildIndex, isStep } from '../src/lib/models/kicad.js'
 import { fitModel, alignPads, moveBox } from '../src/lib/models/fit.js'
-import { swapChipSize } from '../src/lib/models/prepare.js'
+import { swapChipSize, boardBox, edgeDirection } from '../src/lib/models/prepare.js'
 import { modelCandidates, standardModel } from '../src/lib/models/candidates.js'
 import { outlinesOf, fitBodies } from '../src/lib/gerber/assembly.js'
 import { sanitizeGerber } from '../src/lib/gerber/render.js'
@@ -10,11 +10,7 @@ import { packageGeometry, sizeInfo, moduleSpec } from '../src/lib/bom/packages.j
 import { parseIpc356 } from '../src/lib/bom/ipc356.js'
 
 // A tiny model index in the shape loadModelIndex() returns.
-function indexOf(libs) {
-  const byLower = new Map()
-  for (const [lib, names] of Object.entries(libs)) for (const n of names) byLower.set(`${lib}.3dshapes/${n}.wrl`.toLowerCase(), `${lib}.3dshapes/${n}.wrl`)
-  return { byLower, libs, commit: 'test' }
-}
+const indexOf = (libs, step = {}) => buildIndex({ libs, step, commit: 'test' })
 const INDEX = indexOf({
   Capacitor_SMD: ['C_0402_1005Metric', 'C_0603_1608Metric', 'C_0805_2012Metric'],
   Resistor_SMD: ['R_0402_1005Metric', 'R_0603_1608Metric'],
@@ -287,6 +283,117 @@ describe('standard models without AI', () => {
     expect(std('U1', 'Package_SO:SOIC-8_5.3x5.3mm_P1.27mm')).toBe('Package_SO.3dshapes/SOIC-8_5.275x5.275mm_P1.27mm.wrl')
     expect(std('U5', 'ESP32-S3-WROOM-1')).toBe('RF_Module.3dshapes/ESP32-WROOM-32.wrl')
     expect(std('U6', 'ESP32-S3-WROOM-1U')).toBe('RF_Module.3dshapes/ESP32-WROOM-32U.wrl')
+  })
+})
+
+describe('USB receptacles (STEP models from the current KiCad library)', () => {
+  const USB = indexOf(
+    { Connector_USB: ['USB_Micro-B_Molex_47346-0001', 'USB_Mini-B_Lumberg_2486_01_Horizontal'] },
+    {
+      Connector_USB: [
+        'USB_C_Receptacle_GCT_USB4125-xx-x_6P_TopMnt_Horizontal',
+        'USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal',
+        'USB_C_Receptacle_Amphenol_12401610E4-2A',
+        'USB_A_Molex_67643_Horizontal',
+      ],
+    },
+  )
+  const std = (ref, footprint, facts = {}) => standardModel(USB, { ref, footprint, value: '' }, facts)
+  it('finds STEP-only models by any spelling, VRML first when both exist', () => {
+    const step = 'Connector_USB.3dshapes/USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal.step'
+    expect(findModel(USB, 'Connector_USB:USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal')).toBe(step)
+    expect(findModel(USB, '${KICAD8_3DMODEL_DIR}/Connector_USB.3dshapes/USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal.wrl')).toBe(step)
+    expect(isStep(step)).toBe(true)
+    expect(findModel(USB, 'Connector_USB/USB_Micro-B_Molex_47346-0001.step')).toBe('Connector_USB.3dshapes/USB_Micro-B_Molex_47346-0001.wrl')
+  })
+  it('USB-C by contact count, USB-A, micro and mini from other tools\' names', () => {
+    expect(std('J1', 'USB-C-SMD_TYPE-C-6PIN-2MD-073')).toMatch(/USB4125.*6P.*\.step$/)
+    expect(std('J1', 'TYPE-C-16P')).toMatch(/USB4105.*16P.*\.step$/)
+    expect(std('J1', 'HRS_CX70M-24P1')).toMatch(/Amphenol_12401610E4-2A\.step$/)
+    expect(std('J1', 'USB_C', { pins: 10 })).toMatch(/6P/) // 6 contacts plus 4 shell tabs
+    expect(std('J2', 'USB-A-F-90')).toBe('Connector_USB.3dshapes/USB_A_Molex_67643_Horizontal.step')
+    expect(std('J5', 'MICRO-USB-SMD_5P')).toBe('Connector_USB.3dshapes/USB_Micro-B_Molex_47346-0001.wrl')
+    expect(std('J6', 'MINI-USB')).toBe('Connector_USB.3dshapes/USB_Mini-B_Lumberg_2486_01_Horizontal.wrl')
+    expect(std('U1', 'USBLC6-2SC6')).toBeNull() // a protection chip, not a receptacle
+  })
+  it('a port lined up by its body faces the same way as the real one (mouth at the board edge)', () => {
+    // The board's pads in a row; the measured body reaches 2 mm past them toward +Y (the edge).
+    const pads = Array.from({ length: 6 }, (_, i) => ({ pin: String(i + 1), x: -2.5 + i, y: 0, w: 0.6, h: 1 }))
+    const g = { pads, body: { w: 9, h: 7, cx: 0, cy: 2 }, bodySource: 'assembly', real: true, style: 'usb', tht: false }
+    const part = { ref: 'J1', footprint: 'USB-C', value: '', pads, loc: { x: 0, y: 0, rot: 0, side: 'top' } }
+    // Another maker's footprint (different pitch), its model reaching toward -Y.
+    const fpPads = Array.from({ length: 6 }, (_, i) => ({ pin: String(i + 1), x: -3.75 + i * 1.5, y: 0, w: 0.6, h: 1 }))
+    const r = fitModel(box(9, 7, 0, -2), part, g, { native: false, fpPads, modelName: 'Connector_USB.3dshapes/USB_C_X.step' })
+    expect(r.ok).toBe(true)
+    expect(r.adjust.rot).toBe(180)
+    const placed = moveBox(box(9, 7, 0, -2), r.adjust.rot, r.adjust.dx, r.adjust.dy)
+    expect((placed.minY + placed.maxY) / 2).toBeCloseTo(2, 3)
+  })
+  it('a port on a board known only from Gerbers (paste pads, no holes, no measured body) gets its model', () => {
+    // Six signal pads from the paste layer, in board order; the body is only guessed from them.
+    const paste = Array.from({ length: 6 }, (_, i) => ({ x: -2.5 + i, y: 0, w: 0.6, h: 1.1 }))
+    const part = { ref: 'J1', footprint: 'USB-C-SMD_TYPE-C-6PIN-2MD-073', value: '', pads: paste, loc: { x: 0, y: 0, rot: 0, side: 'top' } }
+    const g = packageGeometry(part)
+    expect(g.style).toBe('usb')
+    // The KiCad footprint: the same six pads plus four through-hole shell tabs further forward.
+    const fpPads = [
+      ...paste.map((p, i) => ({ ...p, pin: String(i + 1), drill: null })),
+      ...[-4.3, 4.3].flatMap((x) => [{ pin: 'S1', x, y: 1.5, w: 1, h: 1.6, drill: 0.6 }, { pin: 'S1', x, y: 5.2, w: 1, h: 1.6, drill: 0.6 }]),
+    ]
+    // The model: 8.9 x 7.3 mm, reaching 6 mm in front of the pad row (its mouth).
+    const r = fitModel(box(8.9, 7.3, 0, 2.9), part, g, { native: false, fpPads, modelName: 'Connector_USB.3dshapes/USB_C_Receptacle_GCT_USB4125-xx-x_6P_TopMnt_Horizontal.step' })
+    expect(r.ok).toBe(true)
+    expect(r.adjust.rot).toBe(0)
+    expect(Math.hypot(r.adjust.dx, r.adjust.dy)).toBeLessThan(0.05)
+  })
+  it('another maker\'s port with no measured body faces the nearest board edge', () => {
+    const paste = Array.from({ length: 6 }, (_, i) => ({ x: -2.5 + i, y: 0, w: 0.6, h: 1.1 }))
+    const part = { ref: 'J1', footprint: 'TYPE-C-6P', value: '', pads: paste, loc: { x: 1, y: 10, rot: 90, side: 'top' } }
+    const g = packageGeometry(part)
+    // Its footprint's pads are spread wider than the board's: they don't line up.
+    const fpPads = paste.map((p, i) => ({ ...p, x: p.x * 2.2, pin: String(i + 1), drill: null }))
+    const model = box(8.9, 7.3, 0, -2.9) // the opening toward -Y of its pads
+    const edge = edgeDirection(part, { minX: 0, maxX: 30, minY: 0, maxY: 20 }) // the left edge, 1 mm away
+    expect(edge).toEqual({ x: 0, y: 1 }) // turned 90°: the board's -X is the part's +Y
+    expect(fitModel(model, part, g, { native: false, fpPads, modelName: 'X.step' }).ok).toBe(false)
+    const r = fitModel(model, part, g, { native: false, fpPads, modelName: 'X.step', edge })
+    expect(r.ok).toBe(true)
+    expect(r.adjust.rot).toBe(180)
+    expect(edgeDirection({ loc: { x: 20, y: 15, rot: 0, side: 'top' } }, { minX: 0, maxX: 40, minY: 0, maxY: 30 })).toBeNull() // no edge near
+    expect(boardBox({ viewBox: [0, -20, 30, 20] })).toEqual({ minX: 0, maxX: 30, minY: 0, maxY: 20 })
+  })
+  it('KiCad footprints named without their library (a KiCad .pos file), and ports by part number', () => {
+    const USB2 = indexOf({ Connector_USB: ['USB_Micro-B_Molex_47346-0001'] }, { Connector_USB: ['USB_C_Receptacle_GCT_USB4085', 'USB_A_Molex_67643_Horizontal'] })
+    expect(kicadFootprint(USB2, 'USB_C_Receptacle_GCT_USB4085')).toEqual({ lib: 'Connector_USB', name: 'USB_C_Receptacle_GCT_USB4085' })
+    expect(kicadFootprint(USB2, 'USB_C_Receptable_GCT_USB4085')).toEqual({ lib: 'Connector_USB', name: 'USB_C_Receptacle_GCT_USB4085' })
+    expect(kicadFootprint(USB2, 'USB_A_Molex_67643_Horizontal')).toEqual({ lib: 'Connector_USB', name: 'USB_A_Molex_67643_Horizontal' })
+    expect(kicadFootprint(USB2, 'Connector_USB:Anything')).toEqual({ lib: 'Connector_USB', name: 'Anything' })
+    expect(kicadFootprint(USB2, 'CONN_10118192-0002LF_AMP')).toBeNull()
+    expect(standardModel(USB2, { ref: 'J3', footprint: 'CONN_10118192-0002LF_AMP', value: '' }, {})).toBe('Connector_USB.3dshapes/USB_Micro-B_Molex_47346-0001.wrl')
+    expect(packageGeometry({ ref: 'J3', footprint: 'CONN_10118192-0002LF_AMP', value: '' }).style).toBe('usb')
+  })
+  it('a port\'s own KiCad model is kept when the board\'s pads are only its paste openings', () => {
+    const paste = Array.from({ length: 6 }, (_, i) => ({ x: -2.5 + i, y: 0, w: 0.6, h: 1.1 }))
+    const part = { ref: 'J1', footprint: 'Connector_USB:USB_C_Receptacle_GCT_USB4125-xx-x_6P_TopMnt_Horizontal', value: '', pads: paste, loc: { x: 0, y: 0, rot: 0, side: 'top' } }
+    const r = fitModel(box(8.9, 7.3, 0, 2.9), part, packageGeometry(part), { native: true, modelName: 'Connector_USB.3dshapes/USB_C_Receptacle_GCT_USB4125-xx-x_6P_TopMnt_Horizontal.step' })
+    expect(r.ok).toBe(true)
+  })
+})
+
+describe('EasyEDA / LCSC package names', () => {
+  const LIB = indexOf({
+    Package_SO: ['SOIC-8_3.9x4.9mm_P1.27mm', 'HTSSOP-20-1EP_4.4x6.5mm_P0.65mm_EP3.4x6.5mm', 'TSSOP-20_4.4x6.5mm_P0.65mm'],
+    Package_DFN_QFN: ['QFN-16-1EP_3x3mm_P0.5mm_EP1.8x1.8mm', 'QFN-16-1EP_4x4mm_P0.65mm_EP2.1x2.1mm'],
+    Crystal: ['Crystal_SMD_3225-4Pin_3.2x2.5mm', 'Crystal_SMD_3225-2Pin_3.2x2.5mm'],
+  }, { Package_SO: ['SOIC-8-1EP_3.9x4.9mm_P1.27mm_EP2.29x3mm'] })
+  const std = (ref, footprint) => standardModel(LIB, { ref, footprint, value: '' }, {})
+  it('reads length, width and pitch from the name', () => {
+    expect(std('U1', 'SOP-8_L4.9-W3.9-P1.27-LS6.0-BL')).toBe('Package_SO.3dshapes/SOIC-8_3.9x4.9mm_P1.27mm.wrl')
+    expect(std('U1', 'ESOP-8_L4.9-W3.9-P1.27-LS6.0-BL-EP')).toBe('Package_SO.3dshapes/SOIC-8-1EP_3.9x4.9mm_P1.27mm_EP2.29x3mm.step')
+    expect(std('U2', 'QFN-16_L3.0-W3.0-P0.50-BL-EP1.7')).toBe('Package_DFN_QFN.3dshapes/QFN-16-1EP_3x3mm_P0.5mm_EP1.8x1.8mm.wrl')
+    expect(std('U3', 'HTSSOP-20_L6.5-W4.4-P0.65-LS6.4-BL-EP')).toMatch(/^Package_SO\.3dshapes\/HTSSOP-20-1EP_/)
+    expect(std('U4', 'TSSOP-20_L6.5-W4.4-P0.65-LS6.4-BL')).toBe('Package_SO.3dshapes/TSSOP-20_4.4x6.5mm_P0.65mm.wrl')
+    expect(std('Y1', 'CRYSTAL-SMD_4P-L3.2-W2.5-BL')).toBe('Crystal.3dshapes/Crystal_SMD_3225-4Pin_3.2x2.5mm.wrl')
   })
 })
 

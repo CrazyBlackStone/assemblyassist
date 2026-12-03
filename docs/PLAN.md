@@ -73,14 +73,14 @@ What exists and what a browser can use:
 
 | Source | What | Browser can fetch? |
 | --- | --- | --- |
-| KiCad 3D library (gitlab.com/kicad/libraries/kicad-packages3D) | STEP only (no VRML since KiCad 6), named like the footprint | Its API sends CORS headers, but STEP needs a converter. |
+| KiCad 3D library (gitlab.com/kicad/libraries/kicad-packages3D) | STEP only (no VRML since KiCad 6), named like the footprint | **Yes** (CORS). Used for the about 1,500 models not in the 2020 copy (USB-C, USB-A, newer packages), read in a worker with `occt-import-js`. |
 | KiCad footprint library (GitLab API) | Current footprint files | **Yes**. Fallback for footprints newer than the GitHub copy. |
 | KiCad GitHub copy via jsDelivr, then raw.githubusercontent.com | 2020 snapshot: about 6,200 VRML models and their footprints | **Yes** (CORS allowed). Used now. jsDelivr serves most single files but refuses some (403, the repository is over its 50 MB limit); GitHub answers those, but limits bursts (429). |
 | LCSC / EasyEDA component API | 3D model (OBJ and STEP) by LCSC part number, e.g. from a JLCPCB BOM | No CORS: needs the EC2 server as a go-between. Unofficial API. |
 | Manufacturer sites (Hirose, Molex, TI …) | Exact STEP per part number | Usually behind a login; manual download. |
 | SnapEDA, Ultra Librarian, SamacSys (Mouser / DigiKey) | STEP by part number | Account and licence terms; API keys for automation. |
 
-STEP is a CAD format; showing it in a browser needs OpenCASCADE compiled to WebAssembly (`occt-import-js`, about 7 MB), so the app uses VRML from the KiCad copy for now. Every part without a fitting model is drawn from its pads and body outline.
+STEP is a CAD format; the app reads it with OpenCASCADE compiled to WebAssembly (`occt-import-js`, 7.6 MB, 3.1 MB compressed), in a worker and only when a board needs a STEP model. VRML from the 2020 copy is still preferred: it is smaller and faster. Every part without a fitting model is drawn from its pads and body outline.
 
 ## Backend (EC2)
 
@@ -96,7 +96,7 @@ Live at `https://77-112-195-185.sslip.io` (us-east-2, t4g.small). Server files a
 
 Still to do:
 1. A real hostname, so the admin token can be stored for Claude. An `sslip.io` name is an IP address, and no credential can be attached to it.
-2. A model service: STEP from the current KiCad library and LCSC by part number, converted to GLB for the 3D view.
+2. A model service: LCSC models by part number (for JLCPCB boards), and the current KiCad STEP models converted to GLB ahead of time, so the browser doesn't load the 7.6 MB reader.
 3. Login, cloud sync of projects, and the instructor view.
 
 ## Needed from the team

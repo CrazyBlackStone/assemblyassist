@@ -1,7 +1,8 @@
-import { packageGeometry, sizeInfo, chipCode, IMPERIAL_TO_METRIC } from '../bom/packages.js'
+import { packageGeometry, sizeInfo, chipCode, IMPERIAL_TO_METRIC, toLocal } from '../bom/packages.js'
 import { refreshSizes } from '../bom/board.js'
 import { pitchOf } from '../plan/difficulty.js'
-import { kicadName, parseKicadMod, fetchFootprint, fetchModel, loadModelIndex, findModel, wrlBox, placedBox, footprintForModel } from './kicad.js'
+import { kicadFootprint, parseKicadMod, fetchFootprint, fetchModel, loadModelIndex, findModel, wrlBox, placedBox, footprintForModel, isStep } from './kicad.js'
+import { loadStep } from './step.js'
 import { fitModel } from './fit.js'
 import { modelCandidates, standardModel } from './candidates.js'
 import { factsLine } from '../ai/tasks/modelCheck.js'
@@ -15,7 +16,7 @@ import { factsLine } from '../ai/tasks/modelCheck.js'
 //     that doesn't fit is not used; the part is drawn from its pads instead.
 // Result per part: { status: 'kicad' | 'generated', path, transform, adjust, reason, source }.
 
-export const MODELS_VERSION = 2
+export const MODELS_VERSION = 3
 const MEASURE_LIMIT_MS = 90000
 const pause = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -48,22 +49,47 @@ export function swapChipSize(index, path, from, to) {
 
 const identity = { offset: [0, 0, 0], scale: [1, 1, 1], rotate: [0, 0, 0] }
 
+/** The board's box in board mm (Y up) from a render's viewBox (SVG units, Y down), or null. */
+export function boardBox(render) {
+  const vb = render?.viewBox
+  if (!vb) return null
+  const [vx, vy, vw, vh] = vb
+  return { minX: vx, maxX: vx + vw, minY: -(vy + vh) + 0, maxY: -vy + 0 }
+}
+
+/** The nearest board edge from a part, as a unit vector in the part's own frame (null if none is near). */
+export function edgeDirection(part, box, near = 10) {
+  if (!box || !part?.loc) return null
+  const { x, y } = part.loc
+  const [d, ex, ey] = [
+    [x - box.minX, -1, 0],
+    [box.maxX - x, 1, 0],
+    [y - box.minY, 0, -1],
+    [box.maxY - y, 0, 1],
+  ].sort((a, b) => a[0] - b[0])[0]
+  if (d > near) return null
+  const v = toLocal({ x: x + ex, y: y + ey }, part.loc)
+  const r = (n) => Math.round(n * 1e6) / 1e6 + 0 // no -0
+  return { x: r(v.x), y: r(v.y) }
+}
+
 /**
  * @param board  the project's board
  * @param opts.aiCheck  async (items) => { data: Map id -> { verdict, model, reason }, issues, meta } | null
  * @param opts.onStep   (label) => void, for progress
+ * @param opts.outline  the board's box in board mm ({ minX, maxX, minY, maxY }), so ports can face its edge
  * @returns { board, models: { key, byRef, groups, counts, ai }, notes }
  */
-export async function prepareModels(board, { aiCheck = null, onStep = () => {} } = {}) {
+export async function prepareModels(board, { aiCheck = null, onStep = () => {}, outline = null } = {}) {
   const index = await loadModelIndex()
   const placed = Object.values(board.parts).filter((p) => p.loc)
 
   // 1. Footprint files.
   onStep('Reading KiCad footprints')
-  const names = [...new Set(placed.map((p) => p.footprint).filter((f) => kicadName(f)))]
+  const names = [...new Set(placed.map((p) => p.footprint).filter((f) => kicadFootprint(index, f)))]
   const files = new Map()
   await pool(names, 4, async (f) => {
-    const { lib, name } = kicadName(f)
+    const { lib, name } = kicadFootprint(index, f)
     const text = await fetchFootprint(lib, name)
     const parsed = text ? parseKicadMod(text) : null
     if (parsed) files.set(f, parsed)
@@ -88,7 +114,7 @@ export async function prepareModels(board, { aiCheck = null, onStep = () => {} }
     const p0 = ps[0]
     const g = packageGeometry(p0)
     const size = sizeInfo(p0, g)
-    const kn = kicadName(footprint)
+    const kn = kicadFootprint(index, footprint)
     const fp = files.get(footprint)
     let resolved = null
     const own = fp?.model && findModel(index, fp.model.path)
@@ -156,9 +182,14 @@ export async function prepareModels(board, { aiCheck = null, onStep = () => {} }
     let box = null
     if (path) {
       const left = deadline - Date.now()
-      const text = left > 1000 ? await fetchModel(path, { timeoutMs: Math.min(20000, left), retries: left > 30000 ? 2 : 0 }) : null
-      await pause(0) // let the page draw between models
-      box = text ? wrlBox(text) : null
+      if (isStep(path)) {
+        // A STEP model (newer packages): read in a worker; box in mm.
+        box = left > 1000 ? ((await Promise.race([loadStep(path), pause(left).then(() => null)]))?.box ?? null) : null
+      } else {
+        const text = left > 1000 ? await fetchModel(path, { timeoutMs: Math.min(20000, left), retries: left > 30000 ? 2 : 0 }) : null
+        await pause(0) // let the page draw between models
+        box = text ? wrlBox(text) : null
+      }
       if (!box) why = Date.now() >= deadline ? 'Model download took too long; drawn from its pads.' : `Could not download ${path.split('/').pop()}.`
     }
     onStep(`Measuring models against the pads (${++done} of ${items.length})`)
@@ -170,7 +201,7 @@ export async function prepareModels(board, { aiCheck = null, onStep = () => {} }
         byRef[ref] = { status: 'generated', reason: why || (decision ? 'AI: no KiCad model is the right package.' : 'No KiCad model for this package.'), source: decision?.verdict === 'generated' ? 'ai' : source, tried: path, download: Boolean(path) }
         continue
       }
-      const fit = fitModel(placedModel, part, packageGeometry(part), { native, fpPads, modelName: path })
+      const fit = fitModel(placedModel, part, packageGeometry(part), { native, fpPads, modelName: path, edge: edgeDirection(part, outline) })
       byRef[ref] = fit.ok
         ? { status: 'kicad', path, transform, adjust: fit.adjust, reason: [why, fit.reason].filter(Boolean).join(' '), source }
         : { status: 'generated', reason: fit.reason, source: 'size check', tried: path }

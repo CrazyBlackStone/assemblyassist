@@ -5,7 +5,8 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { VRMLLoader } from 'three/examples/jsm/loaders/VRMLLoader.js'
 import { packageGeometry, packageExtent, toBoard, markerOutside } from '../lib/bom/packages.js'
-import { RAW_3D, kicadName, fetchModel, fetchFootprint, parseKicadMod, parseKicadWrl, loadModelIndex, findModel } from '../lib/models/kicad.js'
+import { RAW_3D, kicadName, fetchModel, fetchFootprint, parseKicadMod, parseKicadWrl, loadModelIndex, findModel, isStep } from '../lib/models/kicad.js'
+import { loadStep } from '../lib/models/step.js'
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { STATUS } from '../state/projects.js'
 import { Icon } from './ui.jsx'
@@ -274,7 +275,24 @@ function sceneFromParts(parts) {
   return group
 }
 
+/** Meshes read from a STEP model (mm), coloured as the model says. */
+function sceneFromStep(step) {
+  const group = new THREE.Group()
+  for (const m of step.meshes) {
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(m.positions, 3))
+    if (m.normals) geo.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3))
+    geo.setIndex(new THREE.BufferAttribute(m.index, 1))
+    if (!m.normals) geo.computeVertexNormals()
+    const [r, g, b] = m.color
+    const grey = Math.abs(r - g) < 0.05 && Math.abs(g - b) < 0.05 && r > 0.45 // metal shells and pins
+    group.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace), metalness: grey ? 0.75 : 0.05, roughness: grey ? 0.35 : 0.6 })))
+  }
+  return group
+}
+
 function loadScene(path) {
+  if (!sceneCache.has(path) && isStep(path)) sceneCache.set(path, loadStep(path).then((st) => (st ? sceneFromStep(st) : null)))
   if (!sceneCache.has(path)) {
     sceneCache.set(
       path,
@@ -301,7 +319,8 @@ async function kicadModel(decision) {
   if (!scene) return null
   const t = decision.transform ?? IDENTITY
   const inner = scene.clone(true)
-  inner.scale.set(2.54 * t.scale[0], 2.54 * t.scale[1], 2.54 * t.scale[2])
+  const unit = isStep(decision.path) ? 1 : 2.54 // STEP is in mm, KiCad's VRML in 0.1 inch
+  inner.scale.set(unit * t.scale[0], unit * t.scale[1], unit * t.scale[2])
   inner.rotation.set((-t.rotate[0] * Math.PI) / 180, (-t.rotate[1] * Math.PI) / 180, (-t.rotate[2] * Math.PI) / 180, 'ZYX')
   inner.position.set(t.offset[0], t.offset[1], t.offset[2])
   const holder = new THREE.Group()

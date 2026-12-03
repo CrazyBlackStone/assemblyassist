@@ -1,6 +1,6 @@
 import { refPrefix } from '../bom/refs.js'
 import { shortFootprint } from '../bom/footprint.js'
-import { IMPERIAL_TO_METRIC } from '../bom/packages.js'
+import { IMPERIAL_TO_METRIC, USB_MICRO_B, USB_A, USB_C } from '../bom/packages.js'
 import { findModel } from './kicad.js'
 
 // Models from the KiCad library that could be right for a part, ranked by how well their names
@@ -74,7 +74,7 @@ function scoreModels(index, part, facts) {
         dims = err < 0.2
         s += err < 0.15 ? 3 : err > 0.6 ? -2 : 0
       }
-      if (s > 3) scored.push({ s, path: `${lib}.3dshapes/${name}.wrl`, lib: libBonus > 0, shared, pins, pitch, dims })
+      if (s > 3) scored.push({ s, path: findModel(index, `${lib}.3dshapes/${name}`) ?? `${lib}.3dshapes/${name}.wrl`, lib: libBonus > 0, shared, pins, pitch, dims })
     }
   }
   return scored.sort((a, b) => b.s - a.s || a.path.length - b.path.length)
@@ -129,14 +129,18 @@ export function standardModel(index, part, facts) {
 function pick(index, lib, test) {
   const odd = /Handsoldering|HandSolder|ThermalVias|Pin1Left|Pin1Right|_SMD|Pitch\d/i
   const names = (index.libs[lib] ?? []).filter(test).sort((a, b) => Number(odd.test(a)) - Number(odd.test(b)) || a.length - b.length)
-  return names.length ? `${lib}.3dshapes/${names[0]}.wrl` : null
+  return names.length ? findModel(index, `${lib}.3dshapes/${names[0]}`) : null
 }
 
+// Body size and pitch from a name: "3.9x4.9mm", "P1.27mm", or EasyEDA / LCSC's
+// "SOP-8_L4.9-W3.9-P1.27-LS6.0" (length, width, pitch, lead span).
 const dimsOf = (t) => {
   const m = /(\d+(?:\.\d+)?)X(\d+(?:\.\d+)?)MM/.exec(t)
-  return m ? [Number(m[1]), Number(m[2])] : null
+  if (m) return [Number(m[1]), Number(m[2])]
+  const e = /(?:^|[-\s])L(\d+(?:\.\d+)?)-W(\d+(?:\.\d+)?)(?![\d.])/.exec(t)
+  return e ? [Number(e[2]), Number(e[1])] : null
 }
-const pitchIn = (t) => Number(/_P(\d+(?:\.\d+)?)MM|PITCH(\d+(?:\.\d+)?)/.exec(t)?.slice(1).find(Boolean) ?? 0) || null
+const pitchIn = (t) => Number(/_P(\d+(?:\.\d+)?)MM|PITCH(\d+(?:\.\d+)?)|-W\d+(?:\.\d+)?-P(\d+(?:\.\d+)?)(?![\d.])/.exec(t)?.slice(1).find(Boolean) ?? 0) || null
 // Sizes in names are rounded differently (5.3x5.3mm vs 5.275x5.275mm): equal within 0.15 mm.
 const sameDims = (name, d) => {
   if (!d) return true
@@ -182,14 +186,22 @@ function packageRule(index, part, facts) {
     if (/MINIMELF|SOD-?80/.test(t)) return findModel(index, 'Diode_SMD.3dshapes/D_MiniMELF.wrl')
     if (/MELF/.test(t)) return findModel(index, 'Diode_SMD.3dshapes/D_MELF.wrl')
   }
-  // Gull-wing ICs.
+  // Gull-wing ICs. SOP is SOIC by another name; ESOP / HSOP / "-EP" have a thermal pad.
   const ipc = /SOIC(\d+)P(\d+)X\d+-(\d+)/.exec(t)
-  if (ipc || (m = /(^|[^A-Z])SO(?:IC)?-?(\d+)(?!\d)/.exec(t))) {
+  if (ipc || (m = /(^|[^A-Z])(?:[EH]?SOP|SO(?:IC)?)-?(\d+)(?!\d)/.exec(t))) {
     const n = ipc ? ipc[3] : m[2]
     const d = dimsOf(t)
+    if (/(^|[^A-Z])[EH]SOP|-EP(?![A-Z])|-1EP|POWERPAD/.test(t)) {
+      const ep = pick(index, 'Package_SO', (x) => new RegExp(`^(SOIC|SOP)-${n}-1EP_`).test(x) && sameDims(x, d ?? [3.9, 4.9]))
+      if (ep) return ep
+    }
     if (d) return pick(index, 'Package_SO', (x) => new RegExp(`^SOIC-${n}W?_`).test(x) && sameDims(x, d))
     const wide = ipc ? Number(ipc[2]) / 100 > 8 : /(^|[^A-Z])W(?![A-Z])|-W-|300MIL|7\.5X|SOIC-?\d+W/.test(t)
     return pick(index, 'Package_SO', (x) => new RegExp(`^SOIC-${n}${wide ? 'W' : ''}_${wide ? '7\\.5' : '3\\.9'}x`).test(x))
+  }
+  if ((m = /HTSSOP-?(\d+)/.exec(t))) {
+    const ep = pick(index, 'Package_SO', (x) => x.startsWith(`HTSSOP-${m[1]}-1EP_`) && samePitch(x, pitchIn(t) ?? 0.65) && sameDims(x, dimsOf(t)))
+    if (ep) return ep
   }
   if ((m = /TSSOP-?(\d+)/.exec(t))) return pick(index, 'Package_SO', (x) => x.startsWith(`TSSOP-${m[1]}_`) && samePitch(x, pitchIn(t) ?? 0.65) && sameDims(x, dimsOf(t)))
   if ((m = /MSOP-?(\d+)/.exec(t))) return pick(index, 'Package_SO', (x) => x.startsWith(`MSOP-${m[1]}_`) && samePitch(x, pitchIn(t)))
@@ -208,12 +220,42 @@ function packageRule(index, part, facts) {
     return pick(index, 'Package_QFP', (x) => /^(LQFP|TQFP)-/.test(x) && x.includes(`-${m[2]}_`) && sameDims(x, d) && samePitch(x, pitchIn(t)))
   }
   // Crystals by case size, pin headers by rows, columns and pitch.
-  if (/^(Y|X|XTAL)$/.test(prefix) && (m = /(3225|2520|2016|5032|7050|6035)(?!\d)/.exec(t))) return pick(index, 'Crystal', (x) => x.startsWith(`Crystal_SMD_${m[1]}-`))
+  if (/^(Y|X|XTAL)$/.test(prefix)) {
+    // The case code (3225 = 3.2 x 2.5 mm), or the size in an EasyEDA name ("L3.2-W2.5").
+    const d = dimsOf(t)
+    const code = /(3225|2520|2016|1612|5032|7050|6035)(?!\d)/.exec(t)?.[1] ?? (d ? `${Math.round(Math.max(...d) * 10)}${Math.round(Math.min(...d) * 10)}` : null)
+    if (code) {
+      const four = /4P|4-?PIN/.test(t) || facts.pins === 4
+      const hit = pick(index, 'Crystal', (x) => x.startsWith(`Crystal_SMD_${code}-${four ? '4' : '2'}Pin`)) ?? pick(index, 'Crystal', (x) => x.startsWith(`Crystal_SMD_${code}-`))
+      if (hit) return hit
+    }
+  }
   if ((m = /(?:HDR|HEADER|PINHEAD|PIN-?HEADER)[^0-9]*(\d{1,2})X(\d{1,2})/.exec(t))) {
     const pitch = /1\.27/.test(t) ? '1.27' : /2\.00|P2\.0(?!\d)|2MM/.test(t) ? '2.00' : '2.54'
     const [a, b] = [m[1], m[2].padStart(2, '0')]
     return findModel(index, `Connector_PinHeader_${pitch}mm.3dshapes/PinHeader_${a}x${b}_P${pitch}mm_Vertical.wrl`)
   }
+  // USB receptacles, by name or by maker part number (KiCad has a dozen USB models, so another
+  // maker's port gets the nearest one; it is still measured against the pads).
+  // USB-C by how many contacts it has: 6 (power only, chargers), 16 or 24.
+  if (/USB-?C(?![A-Z0-9])|TYPE-?C(?![A-Z0-9])|USB-?TYPE-?C/.test(t) || USB_C.test(t)) {
+    const named = Number(/(?:^|[^0-9.])(6|16|24)-?P(?:IN)?(?![A-Z])/.exec(t)?.[1] ?? 0)
+    const contacts = named || (facts.pins ? Math.max(6, facts.pins - 4) : 16)
+    const order =
+      contacts <= 10
+        ? ['USB_C_Receptacle_GCT_USB4125-xx-x_6P_TopMnt_Horizontal', 'USB_C_Receptacle_GCT_USB4135-GF-A_6P_TopMnt_Horizontal']
+        : contacts <= 18
+          ? ['USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal']
+          : ['USB_C_Receptacle_Amphenol_12401610E4-2A', 'USB_C_Receptacle_GCT_USB4085']
+    for (const n of order) {
+      const hit = findModel(index, `Connector_USB.3dshapes/${n}`)
+      if (hit) return hit
+    }
+  }
+  if (/USB-?A(?![A-Z0-9])|USB-?AF(?![A-Z0-9])|USB-?A-?F(?![A-Z0-9])|TYPE-?A(?![A-Z0-9])/.test(t) || USB_A.test(t)) return pick(index, 'Connector_USB', (x) => x.startsWith('USB_A_') && /Horizontal/.test(x))
+  if (/MICRO-?USB|USB-?MICRO|MICRO-?B(?![A-Z0-9])|MICROUSB/.test(t) || USB_MICRO_B.test(t)) return findModel(index, 'Connector_USB.3dshapes/USB_Micro-B_Molex_47346-0001')
+  if (/MINI-?USB|USB-?MINI|MINI-?B(?![A-Z0-9])/.test(t)) return findModel(index, 'Connector_USB.3dshapes/USB_Mini-B_Lumberg_2486_01_Horizontal')
+
   // Espressif modules: the WROOM-32 can and antenna outline is the same across WROOM variants.
   if (/WROOM-?(1|2|32)[A-Z]*U/.test(t)) return findModel(index, 'RF_Module.3dshapes/ESP32-WROOM-32U.wrl')
   if (/ESP32-?(S2-|S3-)?WROOM/.test(t)) return findModel(index, 'RF_Module.3dshapes/ESP32-WROOM-32.wrl')
