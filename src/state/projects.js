@@ -22,7 +22,7 @@ export function newProject(name = 'Untitled board') {
     files: { gerbers: [], bom: null, cpl: null },
     board: null,
     render: null,
-    settings: { verifySoldering: true, micSource: 'laptop', cameraSource: 'phone', viewRotation: 0 },
+    settings: { verifySoldering: true, micSource: 'laptop', cameraSource: 'phone', viewRotation: 0, personality: false },
     plan: null,
     status: {},
     current: null,
@@ -99,6 +99,8 @@ function migrate(p) {
   let out = p
   if (out.board && out.plan && !out.plan.sides) out = { ...out, plan: enforceSides(out.board, out.plan) }
   if (out.calibration?.a) out = { ...out, calibration: { top: out.calibration } }
+  // The demo keeps Parvis's personality on unless someone turned it off.
+  if (out.demo && out.settings && out.settings.personality === undefined) out = { ...out, settings: { ...out.settings, personality: true } }
   return out
 }
 

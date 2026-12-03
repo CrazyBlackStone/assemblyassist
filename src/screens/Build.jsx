@@ -4,6 +4,7 @@ import { project, dispatch, progress, currentSide } from '../state/projects.js'
 import { ui, setUi } from '../state/ui.js'
 import { runCommand } from '../lib/voice/controller.js'
 import { runReview } from '../lib/verify/flow.js'
+import { startCompanion, stopCompanion } from '../lib/voice/proactive.js'
 import { PartPanel } from '../components/PartPanel.jsx'
 import { CameraPanel } from '../components/CameraPanel.jsx'
 import { BomRail, VoiceBar, CostChip } from '../components/BuildChrome.jsx'
@@ -20,6 +21,12 @@ export function Build({ navigate }) {
   useEffect(() => {
     setUi({ viewSide: null })
   }, [partSide])
+
+  // Parvis keeps you company while you build (it only speaks up with the personality on).
+  useEffect(() => {
+    startCompanion()
+    return stopCompanion
+  }, [p?.id])
 
   useEffect(() => {
     const onKey = (e) => {

@@ -147,6 +147,10 @@ export function parseCommand(transcript, board, plan = null, current = null) {
   if (/^(thanks|thank you|thank you parvis|thanks parvis|cheers|nice|awesome|great)$/.test(t)) return { type: 'thanks' }
   if (/\bwhat can i (say|do)\b|\bwhat do i say\b|\bshow (me )?(the )?commands\b/.test(t)) return { type: 'help' }
 
+  // The companion's personality.
+  if (/^(be )?quiet( please)?$|\b(shush|hush|less chatty|stop chatting|stop talking so much|keep it short|personality off)\b/.test(t)) return { type: 'personality', on: false }
+  if (/\b(talk to me|be chatty|cheer me on|personality on|keep me company)\b/.test(t)) return { type: 'personality', on: true }
+
   // Lining the camera up with the board.
   if (/\b(line up|re-?align|align|calibrate)\b/.test(t)) return { type: 'align' }
   if (/\bfind (the )?board\b/.test(t)) return { type: 'find-board' }

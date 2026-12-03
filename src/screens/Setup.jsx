@@ -219,6 +219,16 @@ export function Setup({ navigate }) {
               </div>
               <div className="row has-icon">
                 <span className="row-icon">
+                  <Icon name="spark" />
+                </span>
+                <span className="row-main">
+                  <span className="row-title">Companion Personality</span>
+                  <span className="row-sub">Parvis cheers you on, gives heads-ups before tricky parts, and offers tips on its own</span>
+                </span>
+                <Switch checked={Boolean(s.personality)} onChange={(v) => dispatch({ type: 'setting', key: 'personality', value: v })} label="Companion personality" />
+              </div>
+              <div className="row has-icon">
+                <span className="row-icon">
                   <Icon name="camera" />
                 </span>
                 <span className="row-main">

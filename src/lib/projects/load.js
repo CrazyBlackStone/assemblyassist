@@ -133,6 +133,7 @@ function demoFiles() {
 export async function createDemoProject() {
   const base = newProject('Demo board')
   base.demo = DEMO_VERSION
+  base.settings = { ...base.settings, personality: true } // the demo shows Parvis at its friendliest
   base.files = demoFiles()
   const { project } = await rebuild(base)
   await saveProject(project)

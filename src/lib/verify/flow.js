@@ -6,6 +6,7 @@ import { sequenceOf } from '../plan/plan.js'
 import { verifyPart, crops } from './verify.js'
 import { speak, sayRef } from '../voice/speech.js'
 import { ISSUE_LABELS } from '../ai/tasks/verify.js'
+import { personalityOn, onCheck } from '../voice/personality.js'
 
 // Orchestrates checks so buttons and voice behave identically.
 
@@ -14,10 +15,15 @@ let checkCtrl = null
 const hasCamera = (p) => Boolean(streamFor(p.settings.cameraSource))
 
 function summarize(ref, r) {
-  if (!r.ok) return `${sayRef(ref)}: not checked.`
+  const fun = personalityOn(project.get())
+  if (!r.ok) return fun ? `I couldn’t check ${sayRef(ref)} this time. Have a look yourself, or say check to try again.` : `${sayRef(ref)}: not checked.`
   const d = r.data
-  if (d.verdict === 'problem') return `${sayRef(ref)}: ${d.issues.map((i) => ISSUE_LABELS[i.type]).join(', ')}.`
-  if (d.verdict === 'unclear') return `${sayRef(ref)}: can't tell. Move closer or add light.`
+  if (d.verdict === 'problem') return `${sayRef(ref)}: ${d.issues.map((i) => ISSUE_LABELS[i.type]).join(', ')}.${fun ? ` ${onCheck(ref, 'problem')}` : ''}`
+  if (d.verdict === 'unclear') return fun ? `Hmm, I can’t quite see ${sayRef(ref)}. Could you bring the light or the camera a little closer?` : `${sayRef(ref)}: can't tell. Move closer or add light.`
+  if (fun) {
+    const fixed = onCheck(ref, 'ok')
+    return fixed ? `${sayRef(ref)} looks right now. ${fixed}` : `${sayRef(ref)} looks great to me. Give it a quick look to confirm.`
+  }
   return `${sayRef(ref)} looks right. Confirm it.`
 }
 

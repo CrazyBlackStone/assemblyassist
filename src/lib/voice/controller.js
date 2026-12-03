@@ -12,7 +12,8 @@ import { placeCurrent, checkPart, confirmCheck, runReview } from '../verify/flow
 import { startAlign, autoAlign, saveAlign, setAlignCorners } from '../verify/align.js'
 import { turnCorners } from '../geometry/board.js'
 import { getVideo } from '../camera.js'
-import { cheer, milestone, sideWord } from './companion.js'
+import { sideWord } from './companion.js'
+import { personalityOn, onPlaced, headsUp, onSkipped, onUndone, onCheck, touch, spoke } from './personality.js'
 import { categoryOf } from '../plan/plan.js'
 
 // Voice: capture → speech-to-text model (or browser fallback) → simple command grammar →
@@ -54,8 +55,11 @@ const videoAspect = () => {
 }
 
 function reply(say, extra = {}) {
-  setV({ say, sayMeta: null, sayFrom: null, sources: [], busy: null, ...extra })
-  if (say) speak(say)
+  setV({ say, sayMeta: null, sayFrom: null, sources: [], busy: null, proactive: false, ...extra })
+  if (say) {
+    spoke(null) // so Parvis doesn't chime in again right after answering
+    speak(say)
+  }
 }
 
 /** Run one command; returns the sentence shown and spoken (in Parvis's voice: warm and short). */
@@ -67,28 +71,37 @@ export function execute(cmd) {
   if (u.aligning && ['placed', 'confirm', 'save-align'].includes(cmd.type)) return saveAlign({ quiet: true })
   switch (cmd.type) {
     case 'placed': {
+      const away = touch()
       const ref = placeCurrent()
       if (!ref) return 'Everything’s placed already. Say review and I’ll check them all.'
       const q = project.get()
       const n = q.current
-      if (!n) return `That’s every part. Nice work! Say review and I’ll look them all over.`
+      const fun = personalityOn(q)
+      if (!n) return fun ? 'That’s every part. You did it! Say review and I’ll look them all over.' : 'That’s every part. Say review to check them.'
       const nextSide = q.board.parts[n].loc?.side === 'bottom' ? 'bottom' : 'top'
       const flip = (q.board.parts[ref].loc?.side === 'bottom') !== (nextSide === 'bottom')
-      if (flip) return `That’s the ${sideWord(nextSide === 'bottom' ? 'top' : 'bottom')} done! Turn the board over. Next up: ${describe(q, n)}.`
-      return [cheer(), milestone(q), `Next up: ${describe(q, n)}.`].filter(Boolean).join(' ')
+      const lead = fun ? onPlaced(q, ref, { away }) : ''
+      const turn = flip ? (fun ? `That’s the ${sideWord(nextSide === 'bottom' ? 'top' : 'bottom')} done! Turn the board over.` : `Turn the board over to the ${sideWord(nextSide)}.`) : ''
+      const tip = fun ? headsUp(q, n) : ''
+      return [flip ? turn : lead, `Next up: ${describe(q, n)}.`, tip].filter(Boolean).join(' ')
     }
     case 'skip': {
+      touch()
       const ref = cmd.ref ?? p.current
       if (!ref) return 'Nothing to skip right now.'
       dispatch({ type: 'mark', ref, status: STATUS.skipped })
       const n = project.get().current
-      return n ? `No problem, we’ll come back to it. Next up: ${describe(project.get(), n)}.` : 'Skipped. That was the last one.'
+      const lead = personalityOn(p) ? onSkipped() : 'Skipped.'
+      return n ? `${lead} Next up: ${describe(project.get(), n)}.` : 'Skipped. That was the last one.'
     }
     case 'back': {
+      touch()
       const last = p.history[p.history.length - 1]
       if (!last) return 'Nothing to undo yet.'
       dispatch({ type: 'undo' })
-      return `Undone. Back to ${describe(project.get(), project.get().current)}.`
+      const now = project.get().current
+      const lead = personalityOn(p) ? onUndone(now) : 'Undone.'
+      return `${lead} Back to ${describe(project.get(), now)}.`
     }
     case 'jump':
       dispatch({ type: 'jump', ref: cmd.ref })
@@ -123,10 +136,19 @@ export function execute(cmd) {
       checkPart(ref)
       return `Let me take a look at ${sayRef(ref)}.`
     }
-    case 'confirm':
-      return confirmCheck('ok') ? 'Great, marked as good.' : 'Nothing to confirm right now.'
-    case 'problem':
-      return confirmCheck('problem') ? 'Okay, I’ve flagged it so we can fix it.' : 'Nothing to flag right now.'
+    case 'confirm': {
+      const ref = u.check?.ref
+      if (!confirmCheck('ok')) return 'Nothing to confirm right now.'
+      return (personalityOn(p) && ref && onCheck(ref, 'ok')) || 'Great, marked as good.'
+    }
+    case 'problem': {
+      const ref = u.check?.ref
+      if (!confirmCheck('problem')) return 'Nothing to flag right now.'
+      return personalityOn(p) && ref ? `Okay, flagged. ${onCheck(ref, 'problem')}` : 'Okay, I’ve flagged it so we can fix it.'
+    }
+    case 'personality':
+      dispatch({ type: 'setting', key: 'personality', value: cmd.on })
+      return cmd.on ? 'Yay! I’ll keep you company and cheer you on.' : 'Okay, I’ll keep it short.'
     case 'review':
       runReview()
       return 'Okay, I’ll look over every placed part.'
@@ -200,6 +222,7 @@ export async function handleUtterance(text, heardMeta = null) {
   const utterance = String(text ?? '').trim()
   if (!utterance) return setV({ busy: null, heard: '', heardMeta: null, say: 'Sorry, I didn’t catch that.' })
   setV({ heard: utterance, heardMeta, error: null })
+  touch()
   if (!p?.board) return reply('Open a project first.')
   const cmd = parseCommand(utterance, p.board, p.plan, p.current)
   if (cmd.type !== 'unknown') return reply(execute(cmd))
@@ -227,7 +250,8 @@ export async function handleUtterance(text, heardMeta = null) {
   }
   const said = map[d.action] ? execute(map[d.action]) : null
   const say = d.say || said || 'Okay.'
-  setV({ say, sayMeta: r.meta, sayFrom: { utterance, data: d }, sources: d.sources, busy: null })
+  setV({ say, sayMeta: r.meta, sayFrom: { utterance, data: d }, sources: d.sources, busy: null, proactive: false })
+  spoke(null)
   speak(say)
 }
 
