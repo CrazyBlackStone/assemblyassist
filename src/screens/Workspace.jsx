@@ -189,31 +189,33 @@ export function Workspace({ navigate }) {
                     </div>
                   )}
                 </div>
-                <div className="menu">
-                  <button
-                    className="btn icon sm plain"
-                    aria-label={`Set up ${p.name}`}
-                    title="Setup"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      navigate(`/p/${p.id}/setup`)
-                    }}
-                  >
-                    <Icon name="sliders" />
-                  </button>
-                  <button
-                    className="btn icon sm plain danger"
-                    aria-label={`Delete ${p.name}`}
-                    title="Delete"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      const inAccount = signedIn && ['account', 'saving', 'waiting'].includes(boardState(p.id, p.updatedAt))
-                      if (window.confirm(inAccount ? `Delete “${p.name}” from this device and your account?` : `Delete “${p.name}”?`)) deleteProject(p.id)
-                    }}
-                  >
-                    <Icon name="trash" />
-                  </button>
-                </div>
+              </div>
+              <div className="card-actions">
+                <button
+                  className="btn sm setup-btn"
+                  aria-label={`Set up ${p.name}`}
+                  title="Files, build order, camera and voice"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    navigate(`/p/${p.id}/setup`)
+                  }}
+                >
+                  <Icon name="sliders" />
+                  <span className="setup-label">Board Setup</span>
+                </button>
+                <span className="spacer" />
+                <button
+                  className="btn icon sm plain danger"
+                  aria-label={`Delete ${p.name}`}
+                  title="Delete"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    const inAccount = signedIn && ['account', 'saving', 'waiting'].includes(boardState(p.id, p.updatedAt))
+                    if (window.confirm(inAccount ? `Delete “${p.name}” from this device and your account?` : `Delete “${p.name}”?`)) deleteProject(p.id)
+                  }}
+                >
+                  <Icon name="trash" />
+                </button>
               </div>
             </div>
           )

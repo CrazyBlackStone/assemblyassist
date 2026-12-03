@@ -360,6 +360,12 @@ button.chip { cursor: pointer; min-height: 34px; padding: 0 13px; font-size: 15p
 .card .bar i { display: block; height: 100%; background: var(--ink); border-radius: 99px; }
 .card .menu { display: flex; gap: 2px; opacity: 0; transition: opacity 0.15s; }
 .card:hover .menu, .card:focus-within .menu { opacity: 1; }
+.card-actions { display: flex; align-items: center; gap: 6px; padding: 0 4px 2px; }
+.card-actions .btn.icon.danger { opacity: 0; transition: opacity 0.15s; }
+.card:hover .card-actions .btn.icon.danger, .card:focus-within .card-actions .btn.icon.danger { opacity: 1; }
+@media (hover: none) { .card-actions .btn.icon.danger { opacity: 1; } }
+.card .setup-btn { padding: 0 12px; gap: 6px; }
+.setup-btn .ico { width: 17px; height: 17px; }
 .empty-state { text-align: center; padding: 80px 20px; color: var(--label-2); display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .empty-state > .ico { width: 54px; height: 54px; }
 .sync-badge { display: inline-flex; align-items: center; gap: 5px; margin-top: 8px; font-size: 13px; color: var(--label-2); }
@@ -662,7 +668,7 @@ button.chip { cursor: pointer; min-height: 34px; padding: 0 13px; font-size: 15p
   .navbar { grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; padding: 10px 12px; }
   .navbar .center { justify-content: center; min-width: 0; }
   .navbar .center.pill { overflow: hidden; padding: 7px 14px; justify-self: center; }
-  .navbar .center.pill .name, .back-label, .setup-btn { display: none; }
+  .navbar .center.pill .name, .back-label, .navbar .setup-btn .setup-label { display: none; }
   .navbar .center:not(.pill) { display: block; }
   .back-btn { width: 44px; padding: 0; }
   .progress-pill .track { display: none; }

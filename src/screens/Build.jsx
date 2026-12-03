@@ -82,8 +82,9 @@ export function Build({ navigate }) {
           </div>
         </div>
         <div className="trail">
-          <button className="btn icon sm plain setup-btn" onClick={() => navigate(`/p/${p.id}/setup`)} aria-label="Setup" title="Setup">
+          <button className="btn sm plain setup-btn" onClick={() => navigate(`/p/${p.id}/setup`)} aria-label="Board setup" title="Files, build order, camera and voice">
             <Icon name="sliders" />
+            <span className="setup-label">Board Setup</span>
           </button>
           <CostChip />
           <button className={`btn sm ${pr.pending === 0 ? 'primary' : 'tinted'}`} onClick={runReview} disabled={reviewing || pr.placed === 0} title="Check every placed part">
