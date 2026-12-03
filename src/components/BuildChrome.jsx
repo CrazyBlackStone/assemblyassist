@@ -110,7 +110,7 @@ export function VoiceBar({ project }) {
   return (
     <footer className="voicebar glass">
       <button
-        className={`mic ${v.listening ? 'live' : ''} ${v.handsFree ? 'armed' : ''}`}
+        className={`mic ${v.listening || (v.handsFree && v.awakeUntil) ? 'live' : ''} ${v.handsFree ? 'armed' : ''}`}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture?.(e.pointerId)
           pttDown()
@@ -136,7 +136,9 @@ export function VoiceBar({ project }) {
               )}
             </>
           ) : (
-            <span className="faint">{v.say || !cat ? `Hold the mic or press T and talk to ${NAME}` : cat.name}</span>
+            <span className="faint">
+              {v.handsFree && v.awakeUntil ? 'Listening…' : v.handsFree ? `Start with “${NAME}”: “${NAME}, next”` : v.say || !cat ? `Hold the mic or press T and talk to ${NAME}` : cat.name}
+            </span>
           )}
         </div>
         <div className="vsay">
@@ -174,8 +176,13 @@ export function VoiceBar({ project }) {
         {v.error && <div className="err-text">{v.error}</div>}
       </div>
       <div className="vside">
-        <button className={`btn sm ${v.handsFree ? 'on' : ''}`} onClick={() => setHandsFree(!v.handsFree)} aria-pressed={v.handsFree} title="Listen without holding the button">
-          {v.handsFree ? 'Listening' : 'Hands-Free'}
+        <button
+          className={`btn sm ${v.handsFree ? 'on' : ''}`}
+          onClick={() => setHandsFree(!v.handsFree)}
+          aria-pressed={v.handsFree}
+          title={`Listen without holding the button: start with “${NAME}”, like “${NAME}, next”. Other talk is ignored.`}
+        >
+          {v.handsFree ? (v.awakeUntil ? 'Listening…' : `Say “${NAME}”`) : 'Hands-Free'}
         </button>
         <button className="btn sm plain" onClick={() => setUi({ phrasebook: true })} title="Everything you can say">
           <Icon name="list" /> What can I say?
@@ -200,7 +207,7 @@ function Phrasebook({ project, onSay }) {
         <div className="card-row">
           <div>
             <h2 className="t-title2" style={{ margin: 0 }}>Things you can say</h2>
-            <div className="muted t-subhead">Hold the mic (or press T), or turn on Hands-Free and just talk. Tap any of these to try it.</div>
+            <div className="muted t-subhead">Hold the mic (or press T) and talk. With Hands-Free on, start with “{NAME}”: “{NAME}, next”, or say “{NAME}”, wait for the chime, then the command. Tap any of these to try it.</div>
           </div>
           <span className="spacer" />
           <button className="btn sm" onClick={() => setUi({ phrasebook: false })}>

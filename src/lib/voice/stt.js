@@ -23,12 +23,16 @@ async function blobToBase64(blob) {
  * is passed as a hint, which helps a lot with "C8" vs "see eight".
  * Returns { text, meta } or throws ModelError.
  */
-export async function transcribe(blob, seconds, vocab = []) {
+export async function transcribe(blob, seconds, vocab = [], { handsFree = false } = {}) {
   const e = sttEngine()
   if (!e) throw new Error('No speech-to-text engine configured')
   const started = performance.now()
   const base = { task: 'stt', provider: e.provider, model: e.model }
-  const hint = `Hand-soldering a circuit board. Words you may hear: next, skip, back, check, confirm, where is, ${vocab.join(', ')}.`
+  const hint = `Hand-soldering a circuit board. The assistant is called Parvis (spelled P-A-R-V-I-S; "Parvis, next"). Words you may hear: Parvis, next, skip, back, check, confirm, where is, ${vocab.join(', ')}.`
+  // Other people may be talking in the room: only the person at the microphone matters.
+  const mainOnly = handsFree
+    ? ' Transcribe only the main speaker, who is close to the microphone. Leave out quieter voices in the background and other conversations; if there is only background talk, reply with nothing.'
+    : ''
   try {
     let text
     let meta
@@ -54,7 +58,7 @@ export async function transcribe(blob, seconds, vocab = []) {
             max_tokens: 120,
             usage: { include: true },
             messages: [
-              { role: 'system', content: `Transcribe the audio exactly. Reply with the words only, no quotes or commentary. If there is no speech, reply with nothing. ${hint}` },
+              { role: 'system', content: `Transcribe the audio exactly. Reply with the words only, no quotes or commentary. If there is no speech, reply with nothing.${mainOnly} ${hint}` },
               { role: 'user', content: [{ type: 'input_audio', input_audio: { data: await blobToBase64(blob), format: 'wav' } }] },
             ],
           }),

@@ -184,6 +184,13 @@ export function sayOnPhone(text, rate = 1) {
   return true
 }
 
+/** Play the wake chime on the phone's speaker. False when no phone is connected. */
+export function chimeOnPhone() {
+  if (!host?.conn?.open) return false
+  host.conn.send({ type: 'chime' })
+  return true
+}
+
 /** Is the phone talking? It says so every few seconds while it is; silence for 10 s means no. */
 export function phoneIsSpeaking(now = Date.now()) {
   const t = pairing.get().phoneSpeaking

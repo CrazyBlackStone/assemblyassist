@@ -3,7 +3,8 @@ import { useStore } from '../lib/store.js'
 import { pairing, startGuest, stopGuest, sendToLaptop } from '../lib/pairing/pairing.js'
 import { frameToCanvas } from '../lib/imaging/image.js'
 import { createRecorder } from '../lib/voice/recorder.js'
-import { listen, canRecognize, speak, isSpeaking, unlockSpeech } from '../lib/voice/speech.js'
+import { listen, canRecognize, speak, isSpeaking, unlockSpeech, chime } from '../lib/voice/speech.js'
+import { pickHeard } from '../lib/voice/wake.js'
 import { usage } from '../state/logs.js'
 import { sttEngine } from '../lib/voice/stt.js'
 import { torchSupported, setTorch } from '../lib/torch.js'
@@ -24,12 +25,14 @@ export function Phone({ code: initialCode }) {
   const [talking, setTalking] = useState(false)
   const [level, setLevel] = useState(0)
   const [torch, setTorchState] = useState({ supported: false, on: false })
+  const [awake, setAwake] = useState(false) // hands-free: "Parvis" was heard, a command is expected
   const videoRef = useRef(null)
   const streamRef = useRef(null)
   const sayTimer = useRef(null)
   const rec = useRef(null)
   const browserRec = useRef(null)
   const wake = useRef(null)
+  const awakeTimer = useRef(null)
   const modelStt = Boolean(sttEngine())
 
   // Say a reply from the laptop, and tell the laptop while talking (every few seconds), so its
@@ -90,6 +93,13 @@ export function Phone({ code: initialCode }) {
           }
           if (msg.type === 'say') say(msg.text, msg.rate ?? 1)
           if (msg.type === 'torch') switchTorch(msg.on)
+          if (msg.type === 'chime') chime()
+          if (msg.type === 'voice-level') rec.current?.calibrate(msg.level)
+          if (msg.type === 'awake') {
+            clearTimeout(awakeTimer.current)
+            setAwake(msg.until > 0)
+            if (msg.until > 0) awakeTimer.current = setTimeout(() => setAwake(false), msg.until)
+          }
         },
       })
     } catch (e) {
@@ -142,7 +152,7 @@ export function Phone({ code: initialCode }) {
   const ensureRecorder = async (mode) => {
     if (!rec.current) {
       rec.current = createRecorder({
-        onClip: async (blob, seconds) => sendToLaptop({ type: 'audio', data: await blob.arrayBuffer(), seconds }),
+        onClip: async (blob, seconds, info) => sendToLaptop({ type: 'audio', data: await blob.arrayBuffer(), seconds, handsFree: info?.mode === 'handsfree', level: info?.level ?? null }),
         onLevel: (l) => setLevel(l),
         onError: setError,
       })
@@ -156,7 +166,7 @@ export function Phone({ code: initialCode }) {
       await ensureRecorder('ptt')
       rec.current.begin()
     } else if (canRecognize()) {
-      browserRec.current = listen({ onResult: ({ transcript, isFinal }) => isFinal && sendToLaptop({ type: 'transcript', text: transcript }) })
+      browserRec.current = listen({ onResult: ({ transcript, isFinal }) => isFinal && sendToLaptop({ type: 'transcript', text: transcript, handsFree: false }) })
     }
   }
   const up = () => {
@@ -170,7 +180,16 @@ export function Phone({ code: initialCode }) {
       else rec.current?.setMode('ptt')
     } else if (canRecognize()) {
       browserRec.current?.stop()
-      browserRec.current = handsFree ? listen({ continuous: true, onResult: ({ transcript, isFinal }) => isFinal && !isSpeaking() && sendToLaptop({ type: 'transcript', text: transcript }) }) : null
+      browserRec.current = handsFree
+        ? listen({
+            continuous: true,
+            onResult: (r) => {
+              if (!r.isFinal || isSpeaking()) return
+              const heard = pickHeard(r)
+              if (heard) sendToLaptop({ type: 'transcript', text: heard, handsFree: true })
+            },
+          })
+        : null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handsFree, micOn, stream])
@@ -233,13 +252,14 @@ export function Phone({ code: initialCode }) {
       {status && <div className="t-title1" style={{ textAlign: 'center' }}>{status}</div>}
       {micOn && (
         <>
-          <button className={`mic ${talking ? 'live' : ''} ${handsFree ? 'armed' : ''}`} onPointerDown={down} onPointerUp={up} onPointerCancel={up} aria-label="Hold to talk">
+          <button className={`mic ${talking || (handsFree && awake) ? 'live' : ''} ${handsFree ? 'armed' : ''}`} onPointerDown={down} onPointerUp={up} onPointerCancel={up} aria-label="Hold to talk">
             <Icon name="mic" />
             <span className="lvl" style={{ opacity: handsFree ? Math.min(1, level * 2) : 0 }} />
           </button>
           <button className={`btn ${handsFree ? 'on' : ''}`} onClick={() => setHandsFree(!handsFree)}>
-            {handsFree ? 'Listening' : 'Hands-Free'}
+            {handsFree ? (awake ? 'Listening…' : 'Say “Parvis”') : 'Hands-Free'}
           </button>
+          {handsFree && <p className="faint t-footnote" style={{ textAlign: 'center', margin: 0 }}>Start with “Parvis”: “Parvis, next”. Other talk is ignored.</p>}
         </>
       )}
       {error && <p className="err-text">{error}</p>}

@@ -1,6 +1,8 @@
 import { createStore } from '../store.js'
 import { parseCommand, HELP_TEXT } from './grammar.js'
-import { speak, sayRef, getLastSpoken, listen, canRecognize, isSpeaking } from './speech.js'
+import { speak, sayRef, getLastSpoken, listen, canRecognize, isSpeaking, chime } from './speech.js'
+import { gate, pickHeard, WAKE_WINDOW_MS } from './wake.js'
+import { sendToPhone } from '../pairing/pairing.js'
 import { createRecorder } from './recorder.js'
 import { transcribe, sttEngine } from './stt.js'
 import { project, dispatch, STATUS, nextAfterCurrent, currentSide } from '../../state/projects.js'
@@ -34,6 +36,8 @@ export const voice = createStore({
     sayFrom: null, // { utterance, data } for mark-as-wrong
     sources: [],
     error: null,
+    awakeUntil: 0, // hands-free: a bare "Parvis" opens a short window for one command
+    ignored: 0, // hands-free speech that wasn't for Parvis (not shown: it may be someone else's)
   },
 })
 const setV = (patch) => voice.set((s) => ({ ...s, ...patch }))
@@ -222,8 +226,41 @@ export function runCommand(cmd) {
   return say
 }
 
-/** One recognised utterance from any source. */
-export async function handleUtterance(text, heardMeta = null) {
+// When the window opened by "Parvis" closes, the phone's listening light goes off too.
+let awakeTimer = null
+function setAwake(on) {
+  clearTimeout(awakeTimer)
+  const until = on ? Date.now() + WAKE_WINDOW_MS : 0
+  setV({ awakeUntil: until })
+  sendToPhone({ type: 'awake', until: on ? WAKE_WINDOW_MS : 0 })
+  if (on) awakeTimer = setTimeout(() => voice.get().awakeUntil === until && setV({ awakeUntil: 0 }), WAKE_WINDOW_MS + 50)
+}
+
+/** A hands-free command was for Parvis: the recorder that heard it learns how loud its user is. */
+function accepted({ level, from }) {
+  if (level == null) return
+  if (from === 'phone') sendToPhone({ type: 'voice-level', level })
+  else recorder?.calibrate(level)
+}
+
+/**
+ * One recognised utterance from any source. Hands-free speech must name Parvis first
+ * ("Parvis, next"); push-to-talk and typed commands don't. opts: { handsFree, level, from }.
+ */
+export async function handleUtterance(text, heardMeta = null, opts = {}) {
+  if (opts.handsFree) {
+    const g = gate(text, { awakeUntil: voice.get().awakeUntil })
+    if (g.act === 'ignore') return setV({ busy: null, ignored: voice.get().ignored + 1 })
+    accepted(opts)
+    if (g.act === 'wake') {
+      setV({ busy: null, heard: 'Parvis', heardMeta, error: null })
+      setAwake(true)
+      chime()
+      return
+    }
+    setAwake(false)
+    text = g.text
+  }
   const p = project.get()
   const utterance = String(text ?? '').trim()
   if (!utterance) return setV({ busy: null, heard: '', heardMeta: null, say: 'Sorry, I didn’t catch that.' })
@@ -271,21 +308,28 @@ const vocab = () => {
   return p?.board ? [...Object.keys(p.board.parts), ...p.plan.categories.map((c) => c.name)] : []
 }
 
-export async function handleClip(blob, seconds) {
-  setV({ busy: 'transcribing' })
+/** One audio clip. opts: { handsFree, level, from } (hands-free clips are mostly not for Parvis: no spinner, no error). */
+export async function handleClip(blob, seconds, opts = {}) {
+  const quiet = opts.handsFree && Date.now() > voice.get().awakeUntil
+  if (!quiet) setV({ busy: 'transcribing' })
   try {
-    const { text, meta } = await transcribe(blob, seconds, vocab())
+    const { text, meta } = await transcribe(blob, seconds, vocab(), { handsFree: Boolean(opts.handsFree) })
     if (!text) return setV({ busy: null })
-    await handleUtterance(text, meta)
+    await handleUtterance(text, meta, opts)
   } catch {
-    setV({ busy: null, say: 'I didn’t hear that. Try again, or use the buttons.' })
+    setV(quiet ? { busy: null } : { busy: null, say: 'I didn’t hear that. Try again, or use the buttons.' })
   }
 }
 
 export const usesModelStt = () => Boolean(sttEngine())
 
 async function ensureRecorder(mode) {
-  if (!recorder) recorder = createRecorder({ onClip: handleClip, onLevel: (level) => setV({ level }), onError: (error) => setV({ error }) })
+  if (!recorder)
+    recorder = createRecorder({
+      onClip: (blob, seconds, info) => handleClip(blob, seconds, { handsFree: info?.mode === 'handsfree', level: info?.level ?? null, from: 'local' }),
+      onLevel: (level) => setV({ level }),
+      onError: (error) => setV({ error }),
+    })
   await recorder.start(mode)
   recorder.setMode(mode)
 }
@@ -316,14 +360,22 @@ export function pttUp() {
 
 /** Hands-free on this device. */
 export async function setHandsFree(on) {
-  setV({ handsFree: on, error: null })
+  setV({ handsFree: on, error: null, awakeUntil: 0 })
   if (usesModelStt()) {
     if (on) await ensureRecorder('handsfree')
     else recorder?.setMode('ptt')
   } else if (canRecognize()) {
     browserRec?.stop()
     browserRec = on
-      ? listen({ continuous: true, onResult: ({ transcript, isFinal }) => isFinal && !isSpeaking() && handleUtterance(transcript), onError: (error) => setV({ error }) })
+      ? listen({
+          continuous: true,
+          onResult: (r) => {
+            if (!r.isFinal || isSpeaking()) return
+            const heard = pickHeard(r)
+            if (heard) handleUtterance(heard, null, { handsFree: true, from: 'local' })
+          },
+          onError: (error) => setV({ error }),
+        })
       : null
   }
 }
@@ -333,7 +385,8 @@ export function stopVoice() {
   recorder = null
   browserRec?.stop()
   browserRec = null
-  setV({ handsFree: false, listening: false })
+  clearTimeout(awakeTimer)
+  setV({ handsFree: false, listening: false, awakeUntil: 0 })
 }
 
 export const assistantTimeout = () => taskConfig(Assistant.TASK).timeoutMs

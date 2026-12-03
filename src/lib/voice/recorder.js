@@ -5,6 +5,13 @@
 // Hands-free: an energy detector with an adaptive noise floor (the room is loud) starts a
 // clip when speech rises above the floor and ends it after a short silence. 0.4 s of audio
 // before the trigger is kept so first syllables are not cut off.
+//
+// Background voices: the microphone runs without automatic gain, so a voice across the room
+// stays much quieter than the user's (and voice isolation is asked for where the browser has
+// it). Each clip's loudness is measured; once a few commands addressed to Parvis have taught
+// it how loud its user is (calibrate), hands-free clips more than NEAR_DB quieter are dropped
+// before they are sent anywhere. Every third clip in a row that would be dropped goes through
+// anyway, so a user who moved away from the microphone is learned again.
 
 import { isSpeaking } from './speech.js'
 
@@ -13,6 +20,35 @@ const PREROLL_S = 0.4
 const HANG_S = 0.7
 const MAX_S = 10
 const MIN_S = 0.35
+const NEAR_DB = 10
+const PROBE_EVERY = 3
+
+const db = (rms) => 20 * Math.log10(Math.max(rms, 1e-6))
+const median = (xs) => {
+  const a = [...xs].sort((x, y) => x - y)
+  return a.length ? a[Math.floor(a.length / 2)] : null
+}
+
+/**
+ * Should a hands-free clip at `level` dB go on to transcription? `heard` is the loudness of
+ * recent commands from the user; `dropped` how many clips in a row were held back.
+ */
+export function nearEnough(level, heard, dropped = 0) {
+  if (heard.length < 2 || level == null) return true
+  if (level >= median(heard) - NEAR_DB) return true
+  return (dropped + 1) % PROBE_EVERY === 0
+}
+
+/** Raise a quiet clip (no automatic gain) so speech-to-text hears it well; at most 8×. */
+export function normalise(samples, target = 0.9, maxGain = 8) {
+  let peak = 0
+  for (let i = 0; i < samples.length; i++) peak = Math.max(peak, Math.abs(samples[i]))
+  const g = peak > 0 ? Math.min(maxGain, target / peak) : 1
+  if (g <= 1) return samples
+  const out = new Float32Array(samples.length)
+  for (let i = 0; i < samples.length; i++) out[i] = samples[i] * g
+  return out
+}
 
 export function encodeWav(samples, rate = TARGET_RATE) {
   const buf = new ArrayBuffer(44 + samples.length * 2)
@@ -53,9 +89,9 @@ export function downsample(input, fromRate, toRate = TARGET_RATE) {
 }
 
 /**
- * @param {{ onClip(blob, seconds), onLevel?(level 0..1, speaking), onError?(msg) }} handlers
+ * @param {{ onClip(blob, seconds, { mode, level }), onLevel?(level 0..1, speaking), onError?(msg), onDrop?(level) }} handlers
  */
-export function createRecorder({ onClip, onLevel, onError }) {
+export function createRecorder({ onClip, onLevel, onError, onDrop }) {
   let ctx = null
   let stream = null
   let node = null
@@ -68,6 +104,9 @@ export function createRecorder({ onClip, onLevel, onError }) {
   let loudFor = 0
   let quietFor = 0
   let clipLen = 0
+  let frames = [] // loudness of each block in the clip
+  const heard = [] // loudness (dB) of the user's recent commands
+  let dropped = 0
 
   const flush = () => {
     recording = false
@@ -81,7 +120,18 @@ export function createRecorder({ onClip, onLevel, onError }) {
     }
     chunks = []
     clipLen = 0
-    if (seconds >= MIN_S) onClip(encodeWav(downsample(all, ctx.sampleRate)), seconds)
+    // The clip's loudness: its loud part (80th percentile of blocks), so pauses don't count.
+    const sorted = frames.sort((a, b) => a - b)
+    const level = sorted.length ? Math.round(db(sorted[Math.floor(sorted.length * 0.8)]) * 10) / 10 : null
+    frames = []
+    if (seconds < MIN_S) return
+    if (mode === 'handsfree' && !nearEnough(level, heard, dropped)) {
+      dropped++
+      onDrop?.(level)
+      return
+    }
+    dropped = 0
+    onClip(encodeWav(normalise(downsample(all, ctx.sampleRate))), seconds, { mode, level })
   }
 
   const onAudio = (e) => {
@@ -92,11 +142,12 @@ export function createRecorder({ onClip, onLevel, onError }) {
     const rms = Math.sqrt(sum / data.length)
     const muted = isSpeaking() // don't transcribe the app's own voice
     if (!recording) floor = floor * 0.97 + Math.min(rms, floor * 3) * 0.03
-    const speech = !muted && rms > Math.max(0.015, floor * 2.8)
+    const speech = !muted && rms > Math.max(0.008, floor * 2.8)
     onLevel?.(Math.min(1, rms * 8), recording)
 
     if (recording) {
       chunks.push(data)
+      frames.push(rms)
       clipLen += dt
     } else {
       preroll.push(data)
@@ -113,6 +164,7 @@ export function createRecorder({ onClip, onLevel, onError }) {
       if (loudFor > 0.12) {
         recording = true
         chunks = [...preroll]
+        frames = []
         clipLen = prerollLen
         quietFor = 0
       }
@@ -127,7 +179,9 @@ export function createRecorder({ onClip, onLevel, onError }) {
       mode = nextMode
       if (ctx) return
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+        // No automatic gain: it would lift a distant voice to the user's level. Voice isolation
+        // (where offered) and noise suppression keep the user's voice and drop the rest.
+        stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false, voiceIsolation: true, channelCount: 1 } })
       } catch (e) {
         onError?.(e.name === 'NotAllowedError' ? 'Microphone permission was denied.' : `Microphone: ${e.message}`)
         throw e
@@ -147,7 +201,14 @@ export function createRecorder({ onClip, onLevel, onError }) {
       if (!ctx) return
       recording = true
       chunks = [...preroll]
+      frames = []
       clipLen = prerollLen
+    },
+    /** A clip at this loudness was a command for Parvis: that's how loud the user is. */
+    calibrate(level) {
+      if (typeof level !== 'number' || !Number.isFinite(level)) return
+      heard.push(level)
+      if (heard.length > 6) heard.shift()
     },
     end() {
       if (ctx && recording) flush()

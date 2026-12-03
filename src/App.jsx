@@ -3,7 +3,7 @@ import { useHashRoute } from './lib/router.js'
 import { useStore } from './lib/store.js'
 import { project, openProject, loadWorkspace, saveProject } from './state/projects.js'
 import { ui, toast as showToast } from './state/ui.js'
-import { onPhoneMessage, configurePhone, startHost, sayOnPhone, phoneIsSpeaking } from './lib/pairing/pairing.js'
+import { onPhoneMessage, configurePhone, startHost, sayOnPhone, phoneIsSpeaking, chimeOnPhone } from './lib/pairing/pairing.js'
 import { setRemoteVoice } from './lib/voice/speech.js'
 import { recordCall } from './state/logs.js'
 import { handleClip, handleUtterance } from './lib/voice/controller.js'
@@ -62,8 +62,10 @@ export default function App() {
     startHost()
     configurePhone({ mic: p.settings.micSource, voice: voiceOut })
     return onPhoneMessage((msg) => {
-      if (msg.type === 'audio') handleClip(new Blob([msg.data], { type: 'audio/wav' }), msg.seconds ?? 2)
-      if (msg.type === 'transcript') handleUtterance(msg.text)
+      // Hands-free speech from the phone must name Parvis, like the laptop's own.
+      const opts = { handsFree: Boolean(msg.handsFree), level: typeof msg.level === 'number' ? msg.level : null, from: 'phone' }
+      if (msg.type === 'audio') handleClip(new Blob([msg.data], { type: 'audio/wav' }), msg.seconds ?? 2, opts)
+      if (msg.type === 'transcript') handleUtterance(msg.text, null, opts)
       // The phone's AI voice calls, so the cost sheet stays complete.
       if (msg.type === 'usage' && msg.call?.task === 'tts') {
         const { id: _id, ...call } = msg.call
@@ -75,7 +77,7 @@ export default function App() {
   // Replies from the phone's speaker when chosen (said here while no phone is connected).
   useEffect(() => {
     if (isPhone || voiceOut !== 'phone') return
-    setRemoteVoice({ say: sayOnPhone, speaking: () => phoneIsSpeaking() })
+    setRemoteVoice({ say: sayOnPhone, speaking: () => phoneIsSpeaking(), chime: chimeOnPhone })
     return () => setRemoteVoice(null)
   }, [isPhone, voiceOut])
 

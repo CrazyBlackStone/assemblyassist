@@ -75,11 +75,54 @@ export function setRemoteVoice(r) {
 }
 
 /** True while the app is talking (here or on the phone), so hands-free capture can ignore its own voice. */
-export const isSpeaking = () => speaking || isSpeakingAI() || (canSpeak() && window.speechSynthesis.speaking) || Boolean(remote?.speaking())
+export const isSpeaking = () => speaking || chiming() || isSpeakingAI() || (canSpeak() && window.speechSynthesis.speaking) || Boolean(remote?.speaking())
+
+let chimeCtx = null
+let chimeUntil = 0
+/** True while the wake chime plays (hands-free capture ignores it like the app's voice). */
+const chiming = () => Date.now() < chimeUntil
+
+/**
+ * The short rising two-note chime after "Parvis": I'm listening. Plays where the replies are
+ * heard (the phone, when it talks for the laptop).
+ */
+export function chime() {
+  if (remote?.chime?.()) return
+  try {
+    chimeCtx ??= new (window.AudioContext || window.webkitAudioContext)()
+    const ctx = chimeCtx
+    if (ctx.state === 'suspended') ctx.resume()
+    const t = ctx.currentTime + 0.02
+    ;[
+      [880, 0],
+      [1318.5, 0.11],
+    ].forEach(([f, at]) => {
+      const o = ctx.createOscillator()
+      const g = ctx.createGain()
+      o.type = 'sine'
+      o.frequency.value = f
+      g.gain.setValueAtTime(0, t + at)
+      g.gain.linearRampToValueAtTime(0.12, t + at + 0.015)
+      g.gain.exponentialRampToValueAtTime(0.0005, t + at + 0.16)
+      o.connect(g).connect(ctx.destination)
+      o.start(t + at)
+      o.stop(t + at + 0.18)
+    })
+    chimeUntil = Date.now() + 400
+  } catch {
+    /* no audio here */
+  }
+}
 
 /** Inside a tap: let this page speak later (phones block sound a page starts on its own). */
 export function unlockSpeech() {
   unlockAI()
+  try {
+    chimeCtx ??= new (window.AudioContext || window.webkitAudioContext)()
+    chimeCtx.resume?.()
+  } catch {
+    /* no audio here */
+  }
   if (!canSpeak()) return
   try {
     const u = new SpeechSynthesisUtterance(' ')
