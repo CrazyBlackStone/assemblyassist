@@ -149,10 +149,17 @@ const quadOf = (cal, w, h) => cal.corners.map((q) => ({ x: q.x * w, y: q.y * h }
  * One look at the board (the camera panel calls this about twice a second while building).
  * Moves the outline with the board, and searches for the board when it has gone.
  */
+let pausedUntil = 0
+/** Stop following for a moment (the camera picture is changing, e.g. a new crop). */
+export function pauseFollow(ms = 2000) {
+  pausedUntil = Date.now() + ms
+  resetFollow()
+}
+
 export async function followBoard() {
   const p = project.get()
   const u = ui.get()
-  if (!p?.render || u.aligning || u.check || u.review || searching) return
+  if (!p?.render || u.aligning || u.cropping || u.check || u.review || searching || Date.now() < pausedUntil) return
   const side = currentSide(p)
   const cal = alignmentFor(p, side)
   if (!cal) {

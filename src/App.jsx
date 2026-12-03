@@ -10,6 +10,7 @@ import { handleClip, handleUtterance } from './lib/voice/controller.js'
 import { ensureDemo, regenerateIfStale } from './lib/projects/load.js'
 import { refreshCatalog } from './lib/ai/catalog.js'
 import { startAccountSync, freshest } from './lib/account/account.js'
+import { changeCrop } from './lib/verify/cropping.js'
 import { Workspace } from './screens/Workspace.jsx'
 import { Setup } from './screens/Setup.jsx'
 import { Build } from './screens/Build.jsx'
@@ -64,22 +65,26 @@ export default function App() {
   // Laptop side of the phone link: keep pairing alive, route the phone's microphone and speaker.
   const voiceOut = p?.settings.voiceOut ?? 'laptop'
   const usesPhone = p?.settings.cameraSource === 'phone' || p?.settings.micSource === 'phone' || voiceOut === 'phone'
+  // The phone crops its own picture (src/lib/crop.js); it gets the board's crop with its settings.
+  const phoneCrop = p?.settings.cameraSource === 'phone' ? JSON.stringify(p.settings.cameraCrop ?? null) : 'null'
   useEffect(() => {
     if (isPhone || !usesPhone) return
     startHost()
-    configurePhone({ mic: p.settings.micSource, voice: voiceOut })
+    configurePhone({ mic: p.settings.micSource, voice: voiceOut, crop: JSON.parse(phoneCrop) })
     return onPhoneMessage((msg) => {
       // Hands-free speech from the phone must name Parvis, like the laptop's own.
       const opts = { handsFree: Boolean(msg.handsFree), level: typeof msg.level === 'number' ? msg.level : null, from: 'phone' }
       if (msg.type === 'audio') handleClip(new Blob([msg.data], { type: 'audio/wav' }), msg.seconds ?? 2, opts)
       if (msg.type === 'transcript') handleUtterance(msg.text, null, opts)
+      // The crop was chosen on the phone (it already sends the cropped picture).
+      if (msg.type === 'crop-pick') changeCrop(msg.crop, { applied: true })
       // The phone's AI voice calls, so the cost sheet stays complete.
       if (msg.type === 'usage' && msg.call?.task === 'tts') {
         const { id: _id, ...call } = msg.call
         recordCall({ ...call, device: 'phone' })
       }
     })
-  }, [isPhone, usesPhone, p?.settings.micSource, voiceOut])
+  }, [isPhone, usesPhone, p?.settings.micSource, voiceOut, phoneCrop])
 
   // Replies from the phone's speaker when chosen (said here while no phone is connected).
   useEffect(() => {

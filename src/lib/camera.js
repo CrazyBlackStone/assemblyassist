@@ -2,6 +2,7 @@ import { createStore } from './store.js'
 import { pairing, requestStill, sendToPhone } from './pairing/pairing.js'
 import { torchSupported, setTorch } from './torch.js'
 import { frameToCanvas } from './imaging/image.js'
+import { createCropper, cleanCrop } from './crop.js'
 
 // Which camera feeds the live view. In memory only: no frames are kept.
 // Stills are frames of the same video track (not ImageCapture photos), so their field
@@ -17,6 +18,12 @@ export const registerVideo = (el) => {
 /** The live video element (for small frames to find and follow the board). */
 export const getVideo = () => videoEl
 
+// This device's camera: the camera's own stream (for the flashlight and the crop editor) and,
+// when the picture is cropped, the cropped stream the live view shows (src/lib/crop.js).
+let localRaw = null
+let localCropper = null
+let localCrop = null
+
 export async function openLocalCamera() {
   if (camera.get().localStream) return camera.get().localStream
   try {
@@ -24,8 +31,11 @@ export async function openLocalCamera() {
       video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } },
       audio: false,
     })
-    setC({ localStream: stream, error: null, localTorch: { supported: torchSupported(stream.getVideoTracks()[0]), on: false } })
-    return stream
+    localRaw = stream
+    localCropper = createCropper(stream, { onStream: (s) => setC({ localStream: s }) })
+    localCropper.setCrop(localCrop)
+    setC({ localStream: localCropper.stream, error: null, localTorch: { supported: torchSupported(stream.getVideoTracks()[0]), on: false } })
+    return localCropper.stream
   } catch (e) {
     const msg = e.name === 'NotAllowedError' ? 'Camera permission was denied.' : `Camera: ${e.message}`
     setC({ error: msg })
@@ -34,9 +44,26 @@ export async function openLocalCamera() {
 }
 
 export function closeLocalCamera() {
-  camera.get().localStream?.getTracks().forEach((t) => t.stop())
+  localCropper?.stop()
+  localCropper = null
+  localRaw?.getTracks().forEach((t) => t.stop())
+  localRaw = null
   setC({ localStream: null, localTorch: null })
 }
+
+/**
+ * Crop the camera picture at its source: the phone (it answers with what it applied) or this
+ * device's camera. null = the whole picture (also while the crop is being chosen).
+ */
+export function setSourceCrop(source, crop) {
+  const c = cleanCrop(crop)
+  if (source === 'phone') return sendToPhone({ type: 'crop', crop: c })
+  localCrop = c
+  localCropper?.setCrop(c)
+}
+
+/** The whole camera picture, for the crop editor (the phone sends it whole while editing). */
+export const wholeStream = (source) => (source === 'phone' ? pairing.get().stream : (localRaw ?? camera.get().localStream))
 
 /** The flashlight of the camera feeding the live view: { supported, on } or null. */
 export const torchState = (source) => (source === 'phone' ? pairing.get().phoneTorch : camera.get().localTorch)
@@ -47,7 +74,7 @@ export async function switchTorch(source, on) {
     sendToPhone({ type: 'torch', on: Boolean(on) })
     return Boolean(pairing.get().phoneTorch?.supported)
   }
-  const track = camera.get().localStream?.getVideoTracks()[0]
+  const track = (localRaw ?? camera.get().localStream)?.getVideoTracks()[0]
   const ok = await setTorch(track, on)
   setC({ localTorch: { supported: torchSupported(track) || ok, on: ok && Boolean(on) } })
   return ok
@@ -66,6 +93,7 @@ export async function captureStill(source) {
       return { canvas: frameToCanvas(videoEl), source: 'stream' }
     }
   }
+  if (localCropper?.crop()) return { canvas: localCropper.still(), source: 'local' }
   if (!videoEl?.videoWidth) throw new Error('No camera frame yet.')
   return { canvas: frameToCanvas(videoEl), source: 'local' }
 }

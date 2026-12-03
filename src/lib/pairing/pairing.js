@@ -239,8 +239,9 @@ export function resetHost({ newCode: fresh = false } = {}) {
 let guest = null
 
 /**
- * Connect this phone to the laptop showing `code`. `stream` is the local camera stream.
- * `takeStill()` returns a Promise<Blob> of a full-resolution photo.
+ * Connect this phone to the laptop showing `code`. `stream` is the stream to send (or a
+ * function returning it, e.g. the cropped picture). `takeStill()` returns a Promise<Blob> of
+ * a full-resolution photo.
  */
 export function startGuest({ code, stream, takeStill, onMessage }) {
   stopGuest()
@@ -253,8 +254,9 @@ export function startGuest({ code, stream, takeStill, onMessage }) {
     const conn = peer.connect(PREFIX + code, { reliable: true })
     guest.conn = conn
     conn.on('open', () => {
-      conn.send({ type: 'hello', info: { ua: navigator.userAgent, width: stream.getVideoTracks()[0]?.getSettings?.().width ?? null } })
-      const call = peer.call(PREFIX + code, stream)
+      const s = typeof stream === 'function' ? stream() : stream
+      conn.send({ type: 'hello', info: { ua: navigator.userAgent, width: s.getVideoTracks()[0]?.getSettings?.().width ?? null } })
+      const call = peer.call(PREFIX + code, s)
       guest.call = call
       watchIce(call.peerConnection, () => setP({ error: ICE_FAIL }))
       setP({ status: 'paired', error: null })
@@ -289,6 +291,13 @@ export function startGuest({ code, stream, takeStill, onMessage }) {
   return {
     send: (msg) => guest?.conn?.open && guest.conn.send(msg),
   }
+}
+
+/** Send a different picture (the camera cropped, or whole again) on the running call. */
+export async function replaceGuestVideo(track) {
+  const pc = guest?.call?.peerConnection
+  const tr = pc?.getTransceivers?.().find((t) => t.sender && (t.sender.track?.kind === 'video' || t.receiver?.track?.kind === 'video'))
+  if (tr) await tr.sender.replaceTrack(track)
 }
 
 export function sendToLaptop(msg) {

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import { useStore } from '../lib/store.js'
-import { camera, registerVideo, openLocalCamera, switchTorch } from '../lib/camera.js'
+import { camera, registerVideo, openLocalCamera, switchTorch, setSourceCrop, wholeStream } from '../lib/camera.js'
+import { cropOf, startCrop, cancelCrop, saveCrop } from '../lib/verify/cropping.js'
+import { CropEditor } from './CropEditor.jsx'
 import { pairing, startHost, pairUrl } from '../lib/pairing/pairing.js'
 import { ui } from '../state/ui.js'
 import { currentSide } from '../state/projects.js'
@@ -48,6 +50,14 @@ export function CameraPanel({ project }) {
     else openLocalCamera().catch(() => {})
   }, [source])
 
+  // This device's camera crops itself (the phone gets its crop with its settings, see App).
+  const crop = cropOf(project)
+  const cropKey = JSON.stringify(crop)
+  useEffect(() => {
+    if (source !== 'phone' && !ui.get().cropping) setSourceCrop(source, crop)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, cropKey])
+
   // Click position -> normalized video coordinates (object-fit: contain, plus zoom).
   const toVideo = (e) => {
     const r = boxRef.current.getBoundingClientRect()
@@ -79,12 +89,12 @@ export function CameraPanel({ project }) {
     return () => clearInterval(id)
   }, [stream, project.id])
 
-  // Editing the outline: no zoom, so the outline sits on the whole picture.
+  // Editing the outline or the crop: no zoom, so it sits on the whole picture.
   useEffect(() => {
-    if (u.aligning) setZoom({ z: 1, x: 0.5, y: 0.5 })
-  }, [u.aligning])
+    if (u.aligning || u.cropping) setZoom({ z: 1, x: 0.5, y: 0.5 })
+  }, [u.aligning, u.cropping])
 
-  const overlay = (u.check && u.check.status !== 'tap') || u.review
+  const overlay = (u.check && u.check.status !== 'tap') || u.review || u.cropping
   const sideName = side === 'bottom' ? 'back' : 'front'
   const zoomStyle = { transformOrigin: `${zoom.x * 100}% ${zoom.y * 100}%`, transform: overlay ? undefined : `scale(${zoom.z})` }
   const lost = t.status === 'lost' || t.status === 'wrong-side'
@@ -126,8 +136,13 @@ export function CameraPanel({ project }) {
         </>
       )}
 
+      {stream && u.cropping && <CropEditor stream={wholeStream(source)} crop={u.cropping.crop} fit={u.cropping.fit} onSave={saveCrop} onCancel={cancelCrop} />}
+
       {stream && !overlay && !u.aligning && (
         <div className="corner tr">
+          <button className={`btn sm crop-btn ${crop ? 'on' : ''}`} onClick={startCrop} title={crop ? 'Change which part of the camera picture is used' : 'Use only part of the camera picture'} aria-label="Crop the camera picture">
+            <Icon name="crop" /> {crop ? 'Cropped' : 'Crop'}
+          </button>
           {torch?.supported && (
             <button className={`btn icon ${torch.on ? 'on' : ''}`} onClick={() => switchTorch(source, !torch.on)} title={torch.on ? 'Turn the flashlight off' : 'Turn the flashlight on'} aria-label="Flashlight" aria-pressed={torch.on}>
               <Icon name="flashlight" />

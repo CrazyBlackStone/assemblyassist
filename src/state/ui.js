@@ -9,6 +9,7 @@ export const ui = createStore({
     highlightRef: null, // "where is C8?"
     phrasebook: false, // the "What can I say?" sheet
     aligning: null, // outline editor: { side, corners: [TL, TR, BR, BL] normalized, then, auto, sideHint }
+    cropping: null, // crop editor: { crop, fit } (the camera sends the whole picture meanwhile)
     check: null, // { ref, status: 'capturing'|'checking'|'done'|'error', result, error }
     review: null, // { status, items: [{ ref, status, result }], activeRef }
     logOpen: false,

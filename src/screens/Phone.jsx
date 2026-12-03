@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../lib/store.js'
-import { pairing, startGuest, stopGuest, sendToLaptop } from '../lib/pairing/pairing.js'
-import { frameToCanvas } from '../lib/imaging/image.js'
+import { pairing, startGuest, stopGuest, sendToLaptop, replaceGuestVideo } from '../lib/pairing/pairing.js'
+import { createCropper, cleanCrop, sameCrop } from '../lib/crop.js'
+import { CropEditor } from '../components/CropEditor.jsx'
 import { createRecorder } from '../lib/voice/recorder.js'
 import { listen, canRecognize, speak, isSpeaking, unlockSpeech, chime } from '../lib/voice/speech.js'
 import { pickHeard } from '../lib/voice/wake.js'
@@ -26,8 +27,12 @@ export function Phone({ code: initialCode }) {
   const [level, setLevel] = useState(0)
   const [torch, setTorchState] = useState({ supported: false, on: false })
   const [awake, setAwake] = useState(false) // hands-free: "Parvis" was heard, a command is expected
+  const [shown, setShown] = useState(null) // what the laptop gets: the camera, or the crop of it
+  const [crop, setCropState] = useState(null)
+  const [editing, setEditing] = useState(false)
   const videoRef = useRef(null)
   const streamRef = useRef(null)
+  const cropper = useRef(null)
   const sayTimer = useRef(null)
   const rec = useRef(null)
   const browserRec = useRef(null)
@@ -63,6 +68,13 @@ export function Phone({ code: initialCode }) {
     setTorchState({ supported: torchSupported(track) || ok, on: ok && Boolean(on) })
   }
 
+  // The crop: chosen on the laptop (sent with its settings) or here.
+  const applyCrop = (next) => {
+    const c = cleanCrop(next)
+    if (cropper.current && !sameCrop(cropper.current.crop(), c)) cropper.current.setCrop(c)
+    setCropState(c)
+  }
+
   const start = async () => {
     setError(null)
     unlockSpeech() // inside the tap, so the phone may talk later
@@ -70,6 +82,14 @@ export function Phone({ code: initialCode }) {
       // Same track for preview, stream and stills, so stills match what the laptop sees.
       const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false })
       streamRef.current = s
+      // The picture sent to the laptop and used for stills: the camera's, cropped when asked.
+      cropper.current = createCropper(s, {
+        onStream: (out) => {
+          setShown(out)
+          replaceGuestVideo(out.getVideoTracks()[0]).catch(() => {})
+        },
+      })
+      setShown(s)
       setStream(s)
       setTorchState({ supported: torchSupported(s.getVideoTracks()[0]), on: false })
       try {
@@ -79,10 +99,10 @@ export function Phone({ code: initialCode }) {
       }
       startGuest({
         code,
-        stream: s,
+        stream: () => cropper.current?.stream ?? s,
         takeStill: async () => {
-          const v = videoRef.current
-          const canvas = frameToCanvas(v)
+          // At the camera's full resolution, cut to the crop.
+          const canvas = cropper.current.still()
           return new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('Could not encode photo'))), 'image/jpeg', 0.92))
         },
         onMessage: (msg) => {
@@ -90,7 +110,9 @@ export function Phone({ code: initialCode }) {
           if (msg.type === 'config') {
             setMicOn(msg.mic === 'phone')
             setVoiceOn(msg.voice === 'phone')
+            if ('crop' in msg) applyCrop(msg.crop)
           }
+          if (msg.type === 'crop') applyCrop(msg.crop)
           if (msg.type === 'say') say(msg.text, msg.rate ?? 1)
           if (msg.type === 'torch') switchTorch(msg.on)
           if (msg.type === 'chime') chime()
@@ -108,10 +130,13 @@ export function Phone({ code: initialCode }) {
   }
 
   useEffect(() => {
-    if (videoRef.current && stream) {
-      videoRef.current.srcObject = stream
+    if (videoRef.current && shown && videoRef.current.srcObject !== shown) {
+      videoRef.current.srcObject = shown
       videoRef.current.play().catch(() => {})
     }
+  }, [shown, editing])
+
+  useEffect(() => {
     if (!stream) return
     // Some phones list the flashlight only once the camera is running.
     const id = setTimeout(() => {
@@ -140,6 +165,7 @@ export function Phone({ code: initialCode }) {
     () => () => {
       clearInterval(sayTimer.current)
       stopGuest()
+      cropper.current?.stop()
       rec.current?.stop()
       browserRec.current?.stop()
       wake.current?.release?.()
@@ -223,7 +249,27 @@ export function Phone({ code: initialCode }) {
     <main className="phone">
       <div className={`status ${ok ? 'ok' : ''}`}>{ok ? 'Connected' : `Connecting to ${code}…`}</div>
       {pair.error && <p className="err-text">{pair.error}</p>}
-      <video ref={videoRef} muted playsInline autoPlay />
+      {editing ? (
+        <CropEditor
+          stream={stream}
+          crop={crop}
+          note="Drag the frame around the board. Only this part is sent to the laptop and checked."
+          onCancel={() => setEditing(false)}
+          onSave={(c) => {
+            setEditing(false)
+            applyCrop(c)
+            sendToLaptop({ type: 'crop-pick', crop: c })
+          }}
+        />
+      ) : (
+        <>
+          <video ref={videoRef} muted playsInline autoPlay />
+          <button className={`btn ${crop ? 'on' : ''}`} onClick={() => setEditing(true)} aria-label="Crop the camera picture">
+            <Icon name="crop" />
+            {crop ? 'Cropped: Change' : 'Crop the Picture'}
+          </button>
+        </>
+      )}
       {torch.supported ? (
         <button className={`btn ${torch.on ? 'on' : ''}`} onClick={() => switchTorch(!torch.on)} aria-pressed={torch.on}>
           <Icon name="flashlight" />
