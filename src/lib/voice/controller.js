@@ -1,6 +1,6 @@
 import { createStore } from '../store.js'
 import { parseCommand, HELP_TEXT } from './grammar.js'
-import { speak, sayRef, getLastSpoken, listen, canRecognize } from './speech.js'
+import { speak, sayRef, getLastSpoken, listen, canRecognize, isSpeaking } from './speech.js'
 import { createRecorder } from './recorder.js'
 import { transcribe, sttEngine } from './stt.js'
 import { project, dispatch, STATUS, nextAfterCurrent, currentSide } from '../../state/projects.js'
@@ -323,7 +323,7 @@ export async function setHandsFree(on) {
   } else if (canRecognize()) {
     browserRec?.stop()
     browserRec = on
-      ? listen({ continuous: true, onResult: ({ transcript, isFinal }) => isFinal && handleUtterance(transcript), onError: (error) => setV({ error }) })
+      ? listen({ continuous: true, onResult: ({ transcript, isFinal }) => isFinal && !isSpeaking() && handleUtterance(transcript), onError: (error) => setV({ error }) })
       : null
   }
 }

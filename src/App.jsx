@@ -3,7 +3,9 @@ import { useHashRoute } from './lib/router.js'
 import { useStore } from './lib/store.js'
 import { project, openProject, loadWorkspace, saveProject } from './state/projects.js'
 import { ui, toast as showToast } from './state/ui.js'
-import { onPhoneMessage, configurePhone, startHost } from './lib/pairing/pairing.js'
+import { onPhoneMessage, configurePhone, startHost, sayOnPhone, phoneIsSpeaking } from './lib/pairing/pairing.js'
+import { setRemoteVoice } from './lib/voice/speech.js'
+import { recordCall } from './state/logs.js'
 import { handleClip, handleUtterance } from './lib/voice/controller.js'
 import { ensureDemo, regenerateIfStale } from './lib/projects/load.js'
 import { refreshCatalog } from './lib/ai/catalog.js'
@@ -52,17 +54,30 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId])
 
-  // Laptop side of the phone link: keep pairing alive, route the phone's microphone.
-  const usesPhone = p?.settings.cameraSource === 'phone' || p?.settings.micSource === 'phone'
+  // Laptop side of the phone link: keep pairing alive, route the phone's microphone and speaker.
+  const voiceOut = p?.settings.voiceOut ?? 'laptop'
+  const usesPhone = p?.settings.cameraSource === 'phone' || p?.settings.micSource === 'phone' || voiceOut === 'phone'
   useEffect(() => {
     if (isPhone || !usesPhone) return
     startHost()
-    configurePhone({ mic: p.settings.micSource })
+    configurePhone({ mic: p.settings.micSource, voice: voiceOut })
     return onPhoneMessage((msg) => {
       if (msg.type === 'audio') handleClip(new Blob([msg.data], { type: 'audio/wav' }), msg.seconds ?? 2)
       if (msg.type === 'transcript') handleUtterance(msg.text)
+      // The phone's AI voice calls, so the cost sheet stays complete.
+      if (msg.type === 'usage' && msg.call?.task === 'tts') {
+        const { id: _id, ...call } = msg.call
+        recordCall({ ...call, device: 'phone' })
+      }
     })
-  }, [isPhone, usesPhone, p?.settings.micSource])
+  }, [isPhone, usesPhone, p?.settings.micSource, voiceOut])
+
+  // Replies from the phone's speaker when chosen (said here while no phone is connected).
+  useEffect(() => {
+    if (isPhone || voiceOut !== 'phone') return
+    setRemoteVoice({ say: sayOnPhone, speaking: () => phoneIsSpeaking() })
+    return () => setRemoteVoice(null)
+  }, [isPhone, voiceOut])
 
   if (isPhone) return <Phone code={route.params.code} />
   if (!ready) return null

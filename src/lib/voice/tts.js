@@ -33,6 +33,20 @@ export function stopAI() {
   endsAt = 0
 }
 
+/** Inside a tap: let this page play sound later (phones block audio a page starts on its own). */
+export function unlockAI() {
+  if (!canSpeakAI()) return
+  try {
+    const ctx = context()
+    const src = ctx.createBufferSource()
+    src.buffer = ctx.createBuffer(1, 1, ctx.sampleRate)
+    src.connect(ctx.destination)
+    src.start()
+  } catch {
+    /* no audio here */
+  }
+}
+
 function context() {
   audioCtx ??= new AudioContext({ sampleRate: TTS.sampleRate })
   if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {})

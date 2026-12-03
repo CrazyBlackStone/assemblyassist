@@ -1,4 +1,4 @@
-import { speakAI, canSpeakAI, isSpeakingAI, stopAI } from './tts.js'
+import { speakAI, canSpeakAI, isSpeakingAI, stopAI, unlockAI } from './tts.js'
 // Thin wrappers over the browser Web Speech API (speech in) and speechSynthesis (speech out).
 // These run in the browser and are free; they are not routed through the model provider.
 
@@ -66,8 +66,29 @@ export function listen({ continuous = false, onResult, onState, onError }) {
 
 let lastSpoken = ''
 let speaking = false
-/** True while the app is talking, so hands-free capture can ignore its own voice. */
-export const isSpeaking = () => speaking || isSpeakingAI() || (canSpeak() && window.speechSynthesis.speaking)
+
+// Replies can be heard on the paired phone instead of here: { say(text, rate) -> true if the phone
+// took it, speaking() -> true while the phone is talking }. Set by the app from the settings.
+let remote = null
+export function setRemoteVoice(r) {
+  remote = r
+}
+
+/** True while the app is talking (here or on the phone), so hands-free capture can ignore its own voice. */
+export const isSpeaking = () => speaking || isSpeakingAI() || (canSpeak() && window.speechSynthesis.speaking) || Boolean(remote?.speaking())
+
+/** Inside a tap: let this page speak later (phones block sound a page starts on its own). */
+export function unlockSpeech() {
+  unlockAI()
+  if (!canSpeak()) return
+  try {
+    const u = new SpeechSynthesisUtterance(' ')
+    u.volume = 0
+    window.speechSynthesis.speak(u)
+  } catch {
+    /* no voice here */
+  }
+}
 
 /**
  * Say something. The AI voice (OpenRouter's audio model) is used when configured; if it can't
@@ -77,6 +98,10 @@ export function speak(text, { rate = 1, enabled = true } = {}) {
   lastSpoken = text
   if (!enabled || !text) return
   if (canSpeak()) window.speechSynthesis.cancel()
+  if (remote?.say(text, rate)) {
+    stopAI()
+    return
+  }
   if (canSpeakAI()) {
     speakAI(text).then((ok) => {
       if (!ok && lastSpoken === text) browserSpeak(text, rate)

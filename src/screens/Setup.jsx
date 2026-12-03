@@ -245,6 +245,16 @@ export function Setup({ navigate }) {
                 </span>
                 <Seg value={s.micSource} options={[['laptop', 'Laptop'], ['phone', 'Phone']]} onChange={(v) => dispatch({ type: 'setting', key: 'micSource', value: v })} />
               </div>
+              <div className="row has-icon">
+                <span className="row-icon">
+                  <Icon name="speaker" />
+                </span>
+                <span className="row-main">
+                  <span className="row-title">Voice</span>
+                  <span className="row-sub">Where Parvis talks</span>
+                </span>
+                <Seg value={s.voiceOut ?? 'laptop'} options={[['laptop', 'Laptop'], ['phone', 'Phone']]} onChange={(v) => dispatch({ type: 'setting', key: 'voiceOut', value: v })} />
+              </div>
               <button className="row has-icon button" style={{ width: '100%', border: 0, background: 'transparent', textAlign: 'left' }} onClick={() => dispatch({ type: 'setting', key: 'viewRotation', value: ((s.viewRotation ?? 0) + 90) % 360 })}>
                 <span className="row-icon">
                   <Icon name="rotate" />
@@ -261,7 +271,7 @@ export function Setup({ navigate }) {
             </div>
           </section>
 
-          {s.cameraSource === 'phone' && <PhonePair />}
+          {(s.cameraSource === 'phone' || s.micSource === 'phone' || s.voiceOut === 'phone') && <PhonePair />}
         </div>
 
         <div className="col">

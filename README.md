@@ -23,7 +23,7 @@ npm test
 ## Screens
 
 - **Workspace**: your projects, each with a board thumbnail and progress. Projects are stored in the browser (IndexedDB). The Light / Dark / Auto switch sets the appearance.
-- **Setup**: drop the fabrication zip (or loose files) from any EDA tool, plus the CPL, an optional BOM and the IPC-D-356 netlist (recommended when some parts have unknown packages; the row says which); turn the soldering check off for solder paste; choose camera and microphone; pair the phone by QR code; drag the BOM into the order you want (front and back are ordered separately), or ask for a suggested order.
+- **Setup**: drop the fabrication zip (or loose files) from any EDA tool, plus the CPL, an optional BOM and the IPC-D-356 netlist (recommended when some parts have unknown packages; the row says which); turn the soldering check off for solder paste; choose camera, microphone and where Parvis talks; pair the phone by QR code; drag the BOM into the order you want (front and back are ordered separately), or ask for a suggested order.
 - **Build order**: by placement difficulty, not part type, measured from each part's pads:
   1. Fine pitch & hidden pads: QFN, BGA, pitch of 0.65 mm or less, USB-C.
   2. Large parts: 5 or more pins, or 10 mm² or more.
@@ -145,6 +145,8 @@ Package dimensions live in `src/lib/bom/packages.js` (`CHIP_SIZES`, the height t
 ## Pairing
 
 The phone opens the QR code's link and streams over WebRTC (PeerJS). If campus Wi-Fi blocks the connection, use the phone's hotspot ([docs/phone-hotspot.md](docs/phone-hotspot.md)), or set `VITE_ICE_SERVERS` to a TURN relay such as coturn on EC2.
+
+**Voice from the phone.** In Setup, **Voice** chooses where Parvis talks: the laptop or the phone. On the phone, replies use the same AI voice (or the phone's own voice as a fallback); while it talks, the laptop's and the phone's hands-free listening ignore it, and its AI voice calls still appear on the laptop's cost sheet. If the phone disconnects, the laptop talks instead. Phones only play sound a page starts after a tap, so the **Connect** tap unlocks it; **Test** on the phone checks the volume.
 
 **Flashlight.** While streaming, the phone shows a **Flashlight** button; the laptop's camera panel has the same switch, and saying "flashlight on" (or "it's too dark") works too. The switch appears only where the browser can drive the camera's light (Chrome on Android does); other phones show a note to add a desk lamp instead (`src/lib/torch.js`).
 

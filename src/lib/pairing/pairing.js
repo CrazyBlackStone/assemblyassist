@@ -16,7 +16,7 @@ const CODE_KEY = 'aa:pairCode'
 export const pairing = createStore({
   key: null,
   storage: null,
-  initial: { role: null, status: 'off', code: null, error: null, stream: null, phoneInfo: null, phoneTorch: null },
+  initial: { role: null, status: 'off', code: null, error: null, stream: null, phoneInfo: null, phoneTorch: null, phoneSpeaking: 0 },
 })
 
 const setP = (patch) => pairing.set((s) => ({ ...s, ...patch }))
@@ -153,6 +153,7 @@ function handleHostMessage(msg) {
   if (msg.type === 'hello') setP({ phoneInfo: msg.info ?? null })
   // Whether the phone can switch its flashlight, and whether it is on.
   if (msg.type === 'torch-state') setP({ phoneTorch: { supported: Boolean(msg.supported), on: Boolean(msg.on) } })
+  if (msg.type === 'speaking') setP({ phoneSpeaking: msg.on ? Date.now() : 0 })
   if (msg.type === 'still' || msg.type === 'still-error') {
     const waiter = host.pending.get(msg.id)
     if (waiter) {
@@ -173,6 +174,20 @@ export function onPhoneMessage(fn) {
 
 export function sendToPhone(msg) {
   if (host?.conn?.open) host.conn.send(msg)
+}
+
+/** Say something on the phone's speaker. False when no phone is connected (say it here instead). */
+export function sayOnPhone(text, rate = 1) {
+  if (!host?.conn?.open) return false
+  host.conn.send({ type: 'say', text, rate })
+  setP({ phoneSpeaking: Date.now() }) // from now, until the phone says it has finished
+  return true
+}
+
+/** Is the phone talking? It says so every few seconds while it is; silence for 10 s means no. */
+export function phoneIsSpeaking(now = Date.now()) {
+  const t = pairing.get().phoneSpeaking
+  return Boolean(t) && now - t < 10000
 }
 
 let phoneConfig = null

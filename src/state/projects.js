@@ -22,7 +22,7 @@ export function newProject(name = 'Untitled board') {
     files: { gerbers: [], bom: null, cpl: null },
     board: null,
     render: null,
-    settings: { verifySoldering: true, micSource: 'laptop', cameraSource: 'phone', viewRotation: 0, personality: false },
+    settings: { verifySoldering: true, micSource: 'laptop', voiceOut: 'laptop', cameraSource: 'phone', viewRotation: 0, personality: false },
     plan: null,
     status: {},
     current: null,

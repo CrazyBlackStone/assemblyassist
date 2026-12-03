@@ -3,7 +3,8 @@ import { useStore } from '../lib/store.js'
 import { pairing, startGuest, stopGuest, sendToLaptop } from '../lib/pairing/pairing.js'
 import { frameToCanvas } from '../lib/imaging/image.js'
 import { createRecorder } from '../lib/voice/recorder.js'
-import { listen, canRecognize } from '../lib/voice/speech.js'
+import { listen, canRecognize, speak, isSpeaking, unlockSpeech } from '../lib/voice/speech.js'
+import { usage } from '../state/logs.js'
 import { sttEngine } from '../lib/voice/stt.js'
 import { torchSupported, setTorch } from '../lib/torch.js'
 import { Icon } from '../components/ui.jsx'
@@ -18,16 +19,39 @@ export function Phone({ code: initialCode }) {
   const [error, setError] = useState(null)
   const [status, setStatus] = useState('')
   const [micOn, setMicOn] = useState(false) // laptop asked for the phone's mic
+  const [voiceOn, setVoiceOn] = useState(false) // laptop asked for the phone's speaker
   const [handsFree, setHandsFree] = useState(false)
   const [talking, setTalking] = useState(false)
   const [level, setLevel] = useState(0)
   const [torch, setTorchState] = useState({ supported: false, on: false })
   const videoRef = useRef(null)
   const streamRef = useRef(null)
+  const sayTimer = useRef(null)
   const rec = useRef(null)
   const browserRec = useRef(null)
   const wake = useRef(null)
   const modelStt = Boolean(sttEngine())
+
+  // Say a reply from the laptop, and tell the laptop while talking (every few seconds), so its
+  // hands-free listening ignores Parvis's voice. The AI voice can take a moment to start.
+  const say = (text, rate) => {
+    speak(text, { rate })
+    clearInterval(sayTimer.current)
+    const t0 = Date.now()
+    let started = false
+    let beat = 0
+    sayTimer.current = setInterval(() => {
+      const now = isSpeaking()
+      started ||= now
+      if ((started && !now) || Date.now() - t0 > (started ? 120000 : 10000)) {
+        clearInterval(sayTimer.current)
+        sendToLaptop({ type: 'speaking', on: false })
+      } else if (Date.now() - beat > 4000) {
+        beat = Date.now()
+        sendToLaptop({ type: 'speaking', on: true })
+      }
+    }, 200)
+  }
 
   // The flashlight, from this screen or from the laptop (a button there, or "flashlight on").
   const switchTorch = async (on) => {
@@ -38,6 +62,7 @@ export function Phone({ code: initialCode }) {
 
   const start = async () => {
     setError(null)
+    unlockSpeech() // inside the tap, so the phone may talk later
     try {
       // Same track for preview, stream and stills, so stills match what the laptop sees.
       const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false })
@@ -59,7 +84,11 @@ export function Phone({ code: initialCode }) {
         },
         onMessage: (msg) => {
           if (msg.type === 'status') setStatus(msg.text)
-          if (msg.type === 'config') setMicOn(msg.mic === 'phone')
+          if (msg.type === 'config') {
+            setMicOn(msg.mic === 'phone')
+            setVoiceOn(msg.voice === 'phone')
+          }
+          if (msg.type === 'say') say(msg.text, msg.rate ?? 1)
           if (msg.type === 'torch') switchTorch(msg.on)
         },
       })
@@ -87,8 +116,19 @@ export function Phone({ code: initialCode }) {
     if (pair.status === 'paired') sendToLaptop({ type: 'torch-state', ...torch })
   }, [pair.status, torch])
 
+  // The AI voice's calls, sent to the laptop for its cost sheet.
+  useEffect(() => {
+    let seen = usage.get().calls.length
+    return usage.subscribe(() => {
+      const calls = usage.get().calls
+      for (const call of calls.slice(seen)) if (call.task === 'tts') sendToLaptop({ type: 'usage', call })
+      seen = calls.length
+    })
+  }, [])
+
   useEffect(
     () => () => {
+      clearInterval(sayTimer.current)
       stopGuest()
       rec.current?.stop()
       browserRec.current?.stop()
@@ -130,7 +170,7 @@ export function Phone({ code: initialCode }) {
       else rec.current?.setMode('ptt')
     } else if (canRecognize()) {
       browserRec.current?.stop()
-      browserRec.current = handsFree ? listen({ continuous: true, onResult: ({ transcript, isFinal }) => isFinal && sendToLaptop({ type: 'transcript', text: transcript }) }) : null
+      browserRec.current = handsFree ? listen({ continuous: true, onResult: ({ transcript, isFinal }) => isFinal && !isSpeaking() && sendToLaptop({ type: 'transcript', text: transcript }) }) : null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handsFree, micOn, stream])
@@ -174,6 +214,21 @@ export function Phone({ code: initialCode }) {
         <p className="section-foot" style={{ textAlign: 'center', margin: 0 }}>
           This browser can’t switch the phone’s flashlight. If the picture is dark, add a desk lamp.
         </p>
+      )}
+      {voiceOn && (
+        <div className="phone-voice">
+          <Icon name="speaker" />
+          <span>Parvis talks from this phone. Turn the volume up{/iPhone|iPad/.test(navigator.userAgent) ? ' and silent mode off' : ''}.</span>
+          <button
+            className="btn sm"
+            onClick={() => {
+              unlockSpeech()
+              say('Hi! You’ll hear me from this phone.', 1)
+            }}
+          >
+            Test
+          </button>
+        </div>
       )}
       {status && <div className="t-title1" style={{ textAlign: 'center' }}>{status}</div>}
       {micOn && (
