@@ -102,7 +102,7 @@ All model calls go through one provider layer (`src/lib/ai/provider.js`). Models
 
 The models were chosen by benchmark among cheap, current models, on the app's own prompts. The numbers are in `src/config/ai.js`.
 
-Every AI result carries an **AI** badge (**SIM** when simulated) and a thumbs-down that writes to the failure log. Timeouts, errors, unreadable answers and app corrections are logged automatically. The cost chip in the top bar is always visible, and opens the cost breakdown and failure log with JSON/CSV export.
+Every AI result carries an **AI** badge (**SIM** when simulated) and a thumbs-down that writes to the failure log. Timeouts, errors, unreadable answers and app corrections are logged automatically. The cost chip in the top bar is always visible, and opens the cost breakdown and failure log with JSON/CSV export. The sheet shows this device's calls and, under **All Users**, everyone's: the key proxy adds up every call it forwards (today, 7 and 30 days, since it started, per model) and reports what the OpenRouter key has spent (`server/usage.mjs`, served at `/ai/usage`).
 
 ### Keys and the server
 
