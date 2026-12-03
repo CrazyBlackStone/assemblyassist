@@ -65,7 +65,7 @@ export function assessQuality(canvas) {
   }
   const sharpness = n ? lapSq / n - (lapSum / n) ** 2 : 0
   const problems = []
-  if (brightness < 45) problems.push('The photo looks very dark. Add light or turn on the phone torch.')
+  if (brightness < 45) problems.push('The photo looks very dark. Add light or turn on the phone’s flashlight.')
   if (brightness > 235) problems.push('The photo looks washed out. Reduce glare or angle the light.')
   if (sharpness < 25) problems.push('The photo looks blurry. Hold still, or tap the phone screen to focus.')
   return { brightness: Math.round(brightness), sharpness: Math.round(sharpness), problems }

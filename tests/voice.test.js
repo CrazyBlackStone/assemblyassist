@@ -85,3 +85,17 @@ describe('geometry', () => {
     }
   })
 })
+
+describe('flashlight commands', () => {
+  it('switches the light on and off in everyday words', () => {
+    for (const t of ['flashlight on', 'turn on the flashlight', 'turn the light on', 'switch on the torch', "turn on the phone's flash", 'lights on please', "it's too dark", 'I need more light'])
+      expect(cmd(t)).toEqual({ type: 'torch', on: true })
+    for (const t of ['flashlight off', 'turn off the light', 'turn the flash off', 'torch off'])
+      expect(cmd(t)).toEqual({ type: 'torch', on: false })
+  })
+  it('leaves other sentences alone', () => {
+    expect(cmd('turn it').type).toBe('turn-outline')
+    expect(cmd('where is the LED').type).not.toBe('torch')
+    expect(cmd('how do I keep the light from glaring').type).not.toBe('torch')
+  })
+})

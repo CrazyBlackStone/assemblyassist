@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import { useStore } from '../lib/store.js'
-import { camera, registerVideo, openLocalCamera } from '../lib/camera.js'
+import { camera, registerVideo, openLocalCamera, switchTorch } from '../lib/camera.js'
 import { pairing, startHost, pairUrl } from '../lib/pairing/pairing.js'
 import { ui } from '../state/ui.js'
 import { currentSide } from '../state/projects.js'
@@ -22,6 +22,7 @@ export function CameraPanel({ project }) {
   const cam = useStore(camera)
   const u = useStore(ui)
   const stream = source === 'phone' ? pair.stream : cam.localStream
+  const torch = source === 'phone' ? pair.phoneTorch : cam.localTorch
   const videoRef = useRef(null)
   const boxRef = useRef(null)
   const [aspect, setAspect] = useState(16 / 9)
@@ -127,6 +128,11 @@ export function CameraPanel({ project }) {
 
       {stream && !overlay && !u.aligning && (
         <div className="corner tr">
+          {torch?.supported && (
+            <button className={`btn icon ${torch.on ? 'on' : ''}`} onClick={() => switchTorch(source, !torch.on)} title={torch.on ? 'Turn the flashlight off' : 'Turn the flashlight on'} aria-label="Flashlight" aria-pressed={torch.on}>
+              <Icon name="flashlight" />
+            </button>
+          )}
           <button className={`btn icon ${cal ? 'on' : ''}`} onClick={() => startAlign(side)} title={cal ? 'Line the board up again' : 'Line up the board'} aria-label="Line up the board">
             <Icon name="target" />
           </button>

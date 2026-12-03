@@ -72,7 +72,7 @@ export function phrasebook(p) {
     { title: 'Finding parts', items: [[`where is ${r}`, 'shows it on the board'], [`where’s the ${value}`, 'every part with that value'], ['what’s this part?', 'value and size']] },
     { title: 'The board view', items: [['zoom in', ''], ['whole board', ''], ['show the back', 'turn the 3D board over'], [`zoom in on ${u}`, '']] },
     { title: 'Checking your work', items: [['check', 'look at the part you just placed'], [`check ${c}`, 'any part'], ['looks good', 'you agree with the check'], ['there’s a problem', 'flag it'], ['review', 'check every placed part']] },
-    { title: 'The camera', items: [['line up the board', 'put the outline on the board'], ['find the board', 'let me find it'], ['save', 'keep the outline']] },
+    { title: 'The camera', items: [['line up the board', 'put the outline on the board'], ['find the board', 'let me find it'], ['save', 'keep the outline'], ['flashlight on', 'or off; the phone’s light']] },
     { title: 'Ask me anything', items: [['how do I fix a solder bridge?', ''], [`which way does ${d} go?`, ''], ['any tips for tiny parts?', ''], ['say that again', '']] },
   ]
 }

@@ -151,6 +151,12 @@ export function parseCommand(transcript, board, plan = null, current = null) {
   if (/^(be )?quiet( please)?$|\b(shush|hush|less chatty|stop chatting|stop talking so much|keep it short|personality off)\b/.test(t)) return { type: 'personality', on: false }
   if (/\b(talk to me|be chatty|cheer me on|personality on|keep me company)\b/.test(t)) return { type: 'personality', on: true }
 
+  // The camera's flashlight ("flashlight on", "turn the light off", "it's too dark").
+  const LIGHT = '(?:flash ?light|torch|flash|lights?|lamp)'
+  const sw = new RegExp(`\\b(?:turn|switch|put)(?: the)? ${LIGHT} (on|off)\\b|\\b(?:turn|switch|put) (on|off)(?: the)?(?: phone'?s?)? ${LIGHT}\\b|^(?:the )?${LIGHT} (on|off)(?: please)?$`).exec(t)
+  if (sw) return { type: 'torch', on: (sw[1] ?? sw[2] ?? sw[3]) === 'on' }
+  if (/\b(too dark|can'?t see (it|anything)|more light)\b/.test(t)) return { type: 'torch', on: true }
+
   // Lining the camera up with the board.
   if (/\b(line up|re-?align|align|calibrate)\b/.test(t)) return { type: 'align' }
   if (/\bfind (the )?board\b/.test(t)) return { type: 'find-board' }

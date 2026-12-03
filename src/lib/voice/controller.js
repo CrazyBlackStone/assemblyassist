@@ -11,7 +11,7 @@ import * as Assistant from '../ai/tasks/assistant.js'
 import { placeCurrent, checkPart, confirmCheck, runReview } from '../verify/flow.js'
 import { startAlign, autoAlign, saveAlign, setAlignCorners } from '../verify/align.js'
 import { turnCorners } from '../geometry/board.js'
-import { getVideo } from '../camera.js'
+import { getVideo, torchState, switchTorch } from '../camera.js'
 import { sideWord } from './companion.js'
 import { personalityOn, onPlaced, headsUp, onSkipped, onUndone, onCheck, touch, spoke } from './personality.js'
 import { categoryOf } from '../plan/plan.js'
@@ -155,6 +155,12 @@ export function execute(cmd) {
     case 'close-review':
       setUi({ review: null })
       return 'Closed.'
+    case 'torch': {
+      const source = project.get()?.settings?.cameraSource
+      if (!torchState(source)?.supported) return source === 'phone' ? 'The phone’s browser won’t let me switch its flashlight, sorry. A desk lamp helps too.' : 'This camera has no flashlight I can switch.'
+      switchTorch(source, cmd.on)
+      return cmd.on ? 'Flashlight on.' : 'Flashlight off.'
+    }
     case 'align':
       startAlign()
       return 'Let’s line up the board. Drag the corners onto it, or say find the board.'

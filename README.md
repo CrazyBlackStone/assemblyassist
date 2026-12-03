@@ -146,6 +146,8 @@ Package dimensions live in `src/lib/bom/packages.js` (`CHIP_SIZES`, the height t
 
 The phone opens the QR code's link and streams over WebRTC (PeerJS). If campus Wi-Fi blocks the connection, use the phone's hotspot ([docs/phone-hotspot.md](docs/phone-hotspot.md)), or set `VITE_ICE_SERVERS` to a TURN relay such as coturn on EC2.
 
+**Flashlight.** While streaming, the phone shows a **Flashlight** button; the laptop's camera panel has the same switch, and saying "flashlight on" (or "it's too dark") works too. The switch appears only where the browser can drive the camera's light (Chrome on Android does); other phones show a note to add a desk lamp instead (`src/lib/torch.js`).
+
 ## Privacy
 
 Camera frames and crops stay in memory and are never stored; only the crop of the part being checked is sent to the model. Don't point the camera at confidential designs.

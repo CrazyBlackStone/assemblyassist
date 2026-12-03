@@ -16,7 +16,7 @@ const CODE_KEY = 'aa:pairCode'
 export const pairing = createStore({
   key: null,
   storage: null,
-  initial: { role: null, status: 'off', code: null, error: null, stream: null, phoneInfo: null },
+  initial: { role: null, status: 'off', code: null, error: null, stream: null, phoneInfo: null, phoneTorch: null },
 })
 
 const setP = (patch) => pairing.set((s) => ({ ...s, ...patch }))
@@ -117,7 +117,7 @@ function openHost(code, attempt = 0) {
     conn.on('close', () => {
       if (host?.conn === conn) {
         host.conn = null
-        setP({ status: 'waiting', stream: null, phoneInfo: null })
+        setP({ status: 'waiting', stream: null, phoneInfo: null, phoneTorch: null })
       }
     })
   })
@@ -151,6 +151,8 @@ function openHost(code, attempt = 0) {
 function handleHostMessage(msg) {
   if (!msg || typeof msg !== 'object') return
   if (msg.type === 'hello') setP({ phoneInfo: msg.info ?? null })
+  // Whether the phone can switch its flashlight, and whether it is on.
+  if (msg.type === 'torch-state') setP({ phoneTorch: { supported: Boolean(msg.supported), on: Boolean(msg.on) } })
   if (msg.type === 'still' || msg.type === 'still-error') {
     const waiter = host.pending.get(msg.id)
     if (waiter) {

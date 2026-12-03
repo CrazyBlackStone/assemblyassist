@@ -1,12 +1,13 @@
 import { createStore } from './store.js'
-import { pairing, requestStill } from './pairing/pairing.js'
+import { pairing, requestStill, sendToPhone } from './pairing/pairing.js'
+import { torchSupported, setTorch } from './torch.js'
 import { frameToCanvas } from './imaging/image.js'
 
 // Which camera feeds the live view. In memory only: no frames are kept.
 // Stills are frames of the same video track (not ImageCapture photos), so their field
 // of view and aspect ratio match the live view the calibration taps were made on.
 
-export const camera = createStore({ key: null, storage: null, initial: { localStream: null, error: null } })
+export const camera = createStore({ key: null, storage: null, initial: { localStream: null, error: null, localTorch: null } })
 const setC = (patch) => camera.set((s) => ({ ...s, ...patch }))
 
 let videoEl = null
@@ -23,7 +24,7 @@ export async function openLocalCamera() {
       video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } },
       audio: false,
     })
-    setC({ localStream: stream, error: null })
+    setC({ localStream: stream, error: null, localTorch: { supported: torchSupported(stream.getVideoTracks()[0]), on: false } })
     return stream
   } catch (e) {
     const msg = e.name === 'NotAllowedError' ? 'Camera permission was denied.' : `Camera: ${e.message}`
@@ -34,7 +35,22 @@ export async function openLocalCamera() {
 
 export function closeLocalCamera() {
   camera.get().localStream?.getTracks().forEach((t) => t.stop())
-  setC({ localStream: null })
+  setC({ localStream: null, localTorch: null })
+}
+
+/** The flashlight of the camera feeding the live view: { supported, on } or null. */
+export const torchState = (source) => (source === 'phone' ? pairing.get().phoneTorch : camera.get().localTorch)
+
+/** Switch the flashlight: the phone's (it answers with its new state) or this device's camera. */
+export async function switchTorch(source, on) {
+  if (source === 'phone') {
+    sendToPhone({ type: 'torch', on: Boolean(on) })
+    return Boolean(pairing.get().phoneTorch?.supported)
+  }
+  const track = camera.get().localStream?.getVideoTracks()[0]
+  const ok = await setTorch(track, on)
+  setC({ localTorch: { supported: torchSupported(track) || ok, on: ok && Boolean(on) } })
+  return ok
 }
 
 export const streamFor = (source) => (source === 'phone' ? pairing.get().stream : camera.get().localStream)
