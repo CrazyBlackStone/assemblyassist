@@ -9,6 +9,10 @@ import { describeLocation } from '../geometry/board.js'
 import { runTask, taskConfig } from '../ai/provider.js'
 import * as Assistant from '../ai/tasks/assistant.js'
 import { placeCurrent, checkPart, confirmCheck, runReview } from '../verify/flow.js'
+import { startAlign, autoAlign, saveAlign, setAlignCorners } from '../verify/align.js'
+import { turnCorners } from '../geometry/board.js'
+import { getVideo } from '../camera.js'
+import { cheer, milestone, sideWord } from './companion.js'
 import { categoryOf } from '../plan/plan.js'
 
 // Voice: capture → speech-to-text model (or browser fallback) → simple command grammar →
@@ -44,101 +48,134 @@ export function spokenValue(part) {
 }
 
 const describe = (p, ref) => `${sayRef(ref)}, ${spokenValue(p.board.parts[ref])}`
+const videoAspect = () => {
+  const v = getVideo()
+  return v?.videoWidth ? v.videoWidth / v.videoHeight : 16 / 9
+}
 
 function reply(say, extra = {}) {
   setV({ say, sayMeta: null, sayFrom: null, sources: [], busy: null, ...extra })
-  speak(say)
+  if (say) speak(say)
 }
 
-/** Run one command; returns the sentence shown and spoken. */
+/** Run one command; returns the sentence shown and spoken (in Parvis's voice: warm and short). */
 export function execute(cmd) {
   const p = project.get()
-  if (!p?.board) return 'Open a project first.'
+  if (!p?.board) return 'Open a project first, and I’ll take it from there.'
+  const u = ui.get()
+  // While the outline is up, "save" and "next" mean "keep this outline".
+  if (u.aligning && ['placed', 'confirm', 'save-align'].includes(cmd.type)) return saveAlign({ quiet: true })
   switch (cmd.type) {
     case 'placed': {
       const ref = placeCurrent()
-      if (!ref) return 'Everything is placed.'
+      if (!ref) return 'Everything’s placed already. Say review and I’ll check them all.'
       const q = project.get()
       const n = q.current
-      if (!n) return 'That was the last part. Say review to check them all.'
-      const flip = (q.board.parts[ref].loc?.side === 'bottom') !== (q.board.parts[n].loc?.side === 'bottom')
-      return `${flip ? `Flip the board to the ${q.board.parts[n].loc?.side === 'bottom' ? 'back' : 'front'}. ` : ''}Next: ${describe(q, n)}.`
+      if (!n) return `That’s every part. Nice work! Say review and I’ll look them all over.`
+      const nextSide = q.board.parts[n].loc?.side === 'bottom' ? 'bottom' : 'top'
+      const flip = (q.board.parts[ref].loc?.side === 'bottom') !== (nextSide === 'bottom')
+      if (flip) return `That’s the ${sideWord(nextSide === 'bottom' ? 'top' : 'bottom')} done! Turn the board over. Next up: ${describe(q, n)}.`
+      return [cheer(), milestone(q), `Next up: ${describe(q, n)}.`].filter(Boolean).join(' ')
     }
     case 'skip': {
       const ref = cmd.ref ?? p.current
-      if (!ref) return 'Nothing to skip.'
+      if (!ref) return 'Nothing to skip right now.'
       dispatch({ type: 'mark', ref, status: STATUS.skipped })
       const n = project.get().current
-      return n ? `Skipped. Next: ${describe(project.get(), n)}.` : 'Skipped.'
+      return n ? `No problem, we’ll come back to it. Next up: ${describe(project.get(), n)}.` : 'Skipped. That was the last one.'
     }
     case 'back': {
       const last = p.history[p.history.length - 1]
-      if (!last) return 'Nothing to undo.'
+      if (!last) return 'Nothing to undo yet.'
       dispatch({ type: 'undo' })
-      return `Undone. ${describe(project.get(), project.get().current)}.`
+      return `Undone. Back to ${describe(project.get(), project.get().current)}.`
     }
     case 'jump':
       dispatch({ type: 'jump', ref: cmd.ref })
-      return `${describe(project.get(), cmd.ref)}.`
+      return `Sure. ${describe(project.get(), cmd.ref)}.`
     case 'move-next': {
       const refs = cmd.refs.filter((r) => !p.status[r] && r !== p.current)
-      if (!refs.length) return cmd.label ? `No ${cmd.label.toLowerCase()} left on this side.` : 'Already placed.'
+      if (!refs.length) return cmd.label ? `No ${cmd.label.toLowerCase()} left on this side.` : 'That one’s already placed.'
       dispatch({ type: 'move-next', refs })
-      return cmd.label ? `${cmd.label} next: ${refs.length} part${refs.length > 1 ? 's' : ''}.` : `${refs.map(sayRef).join(', ')} next.`
+      return cmd.label ? `Okay, ${cmd.label.toLowerCase()} next: ${refs.length} part${refs.length > 1 ? 's' : ''}.` : `Okay, ${refs.map(sayRef).join(', ')} next.`
     }
     case 'category-next': {
       const cat = p.plan.categories.find((c) => c.id === cmd.categoryId)
-      if (!cat) return 'Which group?'
-      if (cat === categoryOf(p.plan, p.current)) return `Already on ${cat.name}.`
+      if (!cat) return 'Which group did you mean?'
+      if (cat === categoryOf(p.plan, p.current)) return `We’re already on ${cat.name.toLowerCase()}.`
       dispatch({ type: 'move-category-next', categoryId: cat.id })
-      return `${cat.name} next.`
+      return `Okay, ${cat.name.toLowerCase()} next.`
     }
     case 'where': {
       setUi({ highlightRef: cmd.ref, viewSide: p.board.parts[cmd.ref]?.loc?.side === 'bottom' ? 'bottom' : 'top' })
       setTimeout(() => ui.get().highlightRef === cmd.ref && setUi({ highlightRef: null }), 6000)
-      return describeLocation(p.board, cmd.ref).replace(cmd.ref, sayRef(cmd.ref))
+      return `${describeLocation(p.board, cmd.ref).replace(cmd.ref, sayRef(cmd.ref))} I’ve lit it up on the board.`
     }
     case 'where-value':
       return cmd.groups.map((g) => `${g.value}: ${g.refs.map(sayRef).join(', ')}.`).join(' ')
     case 'value': {
       const ref = cmd.ref ?? p.current
-      return ref ? `${describe(p, ref)}, ${p.board.parts[ref].size.code}.` : 'No current part.'
+      return ref ? `${describe(p, ref)}, ${p.board.parts[ref].size.code}.` : 'There’s no current part.'
     }
     case 'check': {
       const ref = cmd.ref ?? lastPlaced(p) ?? p.current
-      if (!ref) return 'Nothing to check.'
+      if (!ref) return 'Nothing to check yet.'
       checkPart(ref)
-      return `Checking ${sayRef(ref)}.`
+      return `Let me take a look at ${sayRef(ref)}.`
     }
     case 'confirm':
-      return confirmCheck('ok') ? 'Confirmed.' : 'Nothing to confirm.'
+      return confirmCheck('ok') ? 'Great, marked as good.' : 'Nothing to confirm right now.'
     case 'problem':
-      return confirmCheck('problem') ? 'Marked as a problem.' : 'Nothing to mark.'
+      return confirmCheck('problem') ? 'Okay, I’ve flagged it so we can fix it.' : 'Nothing to flag right now.'
     case 'review':
       runReview()
-      return 'Reviewing every placed part.'
+      return 'Okay, I’ll look over every placed part.'
+    case 'close-review':
+      setUi({ review: null })
+      return 'Closed.'
+    case 'align':
+      startAlign()
+      return 'Let’s line up the board. Drag the corners onto it, or say find the board.'
+    case 'find-board':
+      if (!u.aligning) {
+        startAlign()
+        return 'Looking for the board.'
+      }
+      autoAlign()
+      return 'Looking for the board.'
+    case 'turn-outline':
+      if (!u.aligning) return 'Say line up the board first.'
+      setAlignCorners(turnCorners(u.aligning.corners, videoAspect()))
+      return 'Turned it.'
+    case 'save-align':
+      return 'Nothing to save right now.'
     case 'view': {
       setUi({ viewCmd: { type: cmd.view, ref: cmd.ref ?? null, nonce: Date.now() } })
-      return { 'zoom-in': 'Zooming in.', 'zoom-out': 'Zooming out.', fit: 'Whole board.', focus: `Zooming on ${sayRef(cmd.ref ?? '')}.` }[cmd.view]
+      return { 'zoom-in': 'Zooming in.', 'zoom-out': 'Zooming out.', fit: 'Here’s the whole board.', focus: `Zooming in on ${sayRef(cmd.ref ?? '')}.` }[cmd.view]
     }
     case 'view-side': {
       const now = ui.get().viewSide ?? currentSide(p)
       const side = cmd.side === 'toggle' ? (now === 'top' ? 'bottom' : 'top') : cmd.side
       setUi({ viewSide: side })
-      return side === 'bottom' ? 'Showing the back.' : 'Showing the front.'
+      return side === 'bottom' ? 'Here’s the back.' : 'Here’s the front.'
     }
     case 'side-first': {
-      if (!p.plan.categories.some((c) => c.side === cmd.side)) return `Nothing on the ${cmd.side === 'bottom' ? 'back' : 'front'}.`
-      if (p.plan.sides?.[0] === cmd.side) return 'That side is already first.'
+      if (!p.plan.categories.some((c) => c.side === cmd.side)) return `There’s nothing on the ${sideWord(cmd.side)}.`
+      if (p.plan.sides?.[0] === cmd.side) return 'That side’s already first.'
       dispatch({ type: 'swap-sides' })
-      return `${cmd.side === 'bottom' ? 'Back' : 'Front'} first. ${describe(project.get(), project.get().current)}.`
+      return `Okay, the ${sideWord(cmd.side)} first. ${describe(project.get(), project.get().current)}.`
     }
+    case 'greet':
+      return p.current ? `Hi! We’re on ${describe(p, p.current)}. Say next when it’s placed.` : 'Hi! Everything’s placed. Say review and I’ll check it all.'
+    case 'thanks':
+      return 'Anytime!'
     case 'repeat':
-      return getLastSpoken() || 'Nothing to repeat.'
+      return getLastSpoken() || 'I haven’t said anything yet.'
     case 'help':
+      setUi({ phrasebook: true })
       return HELP_TEXT
     default:
-      return 'Sorry, say that again?'
+      return 'Sorry, I didn’t catch that. Try next, where is C8, or ask me how to do something.'
   }
 }
 
@@ -161,7 +198,7 @@ export function runCommand(cmd) {
 export async function handleUtterance(text, heardMeta = null) {
   const p = project.get()
   const utterance = String(text ?? '').trim()
-  if (!utterance) return setV({ busy: null, heard: '', heardMeta: null, say: 'Didn’t catch that.' })
+  if (!utterance) return setV({ busy: null, heard: '', heardMeta: null, say: 'Sorry, I didn’t catch that.' })
   setV({ heard: utterance, heardMeta, error: null })
   if (!p?.board) return reply('Open a project first.')
   const cmd = parseCommand(utterance, p.board, p.plan, p.current)
@@ -177,7 +214,7 @@ export async function handleUtterance(text, heardMeta = null) {
     inputSummary: `"${utterance}" (current ${p.current ?? 'none'})`,
     fallbackAction: 'Said "say that again"; buttons still work.',
   })
-  if (!r.ok) return reply(r.kind === 'timeout' ? 'That took too long. Try a short command.' : 'Sorry, say that again?')
+  if (!r.ok) return reply(r.kind === 'timeout' ? 'Sorry, that took me too long. Try a short command, like next.' : 'Sorry, could you say that again?')
   const d = r.data
   const map = {
     next: { type: 'placed' },
@@ -211,7 +248,7 @@ export async function handleClip(blob, seconds) {
     if (!text) return setV({ busy: null })
     await handleUtterance(text, meta)
   } catch {
-    setV({ busy: null, say: 'Not heard. Try again or use the buttons.' })
+    setV({ busy: null, say: 'I didn’t hear that. Try again, or use the buttons.' })
   }
 }
 

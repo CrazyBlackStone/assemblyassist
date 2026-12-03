@@ -44,8 +44,8 @@ export function Workspace({ navigate }) {
     <main className="workspace">
       <header className="ws-head">
         <div>
-          <div className="t-footnote muted" style={{ fontWeight: 600, letterSpacing: '0.02em', textTransform: 'uppercase' }}>
-            Assembly Assist
+          <div className="t-footnote muted" style={{ fontWeight: 600, letterSpacing: '0.02em' }} title="PCB Assembly Review with Voice and Image Support">
+            <span style={{ color: 'var(--label)' }}>PARVIS</span> · PCB Assembly Review with Voice and Image Support
           </div>
           <h1 className="t-large">Projects</h1>
         </div>

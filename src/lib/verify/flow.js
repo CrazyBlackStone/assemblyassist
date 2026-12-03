@@ -1,17 +1,15 @@
-import { project, dispatch, STATUS, currentSide, calibrationFor } from '../../state/projects.js'
+import { project, dispatch, STATUS, currentSide } from '../../state/projects.js'
 import { ui, setUi, toast } from '../../state/ui.js'
 import { captureStill, streamFor } from '../camera.js'
-import { solveCalibration } from '../geometry/board.js'
+import { startAlign, alignmentFor, syncAlign } from './align.js'
 import { sequenceOf } from '../plan/plan.js'
 import { verifyPart, crops } from './verify.js'
 import { speak, sayRef } from '../voice/speech.js'
 import { ISSUE_LABELS } from '../ai/tasks/verify.js'
-import { packageGeometry, packageExtent, toBoard } from '../bom/packages.js'
 
 // Orchestrates checks so buttons and voice behave identically.
 
 let checkCtrl = null
-let pendingTap = null // resolves with a tap point while ui.tapRequest is shown
 
 const hasCamera = (p) => Boolean(streamFor(p.settings.cameraSource))
 
@@ -32,6 +30,7 @@ export async function checkPart(ref) {
   const ctrl = new AbortController()
   checkCtrl = ctrl
   setUi({ check: { ref, status: 'capturing' }, review: null })
+  await syncAlign() // the board may have moved since the last look
   let still
   try {
     still = (await captureStill(p.settings.cameraSource)).canvas
@@ -39,16 +38,15 @@ export async function checkPart(ref) {
     setUi({ check: { ref, status: 'error', error: e.message } })
     return
   }
-  let tap = null
   const side = p.board.parts[ref]?.loc?.side === 'bottom' ? 'bottom' : 'top'
-  if (!calibrationFor(p, side)) {
-    setUi({ tapRequest: { ref }, check: { ref, status: 'tap' } })
-    tap = await new Promise((resolve) => (pendingTap = resolve))
-    setUi({ tapRequest: null })
-    if (!tap || ctrl.signal.aborted) return setUi({ check: null })
+  if (!alignmentFor(p, side)) {
+    // Line the board up first; the check carries on once the outline is saved.
+    setUi({ check: null })
+    speak(`Let's line up the ${side === 'bottom' ? 'back' : 'front'} of the board first. Drag the outline onto the board, or tap Find Board.`)
+    return startAlign(side, { then: { type: 'check', ref } })
   }
   setUi({ check: { ref, status: 'checking' } })
-  const r = await verifyPart({ project: p, ref, still, tap, signal: ctrl.signal })
+  const r = await verifyPart({ project: project.get(), ref, still, signal: ctrl.signal })
   if (ctrl.signal.aborted || ui.get().check?.ref !== ref) return
   if (r.kind === 'cancelled') return setUi({ check: null })
   if (r.ok) dispatch({ type: 'verification', ref, result: { verdict: r.data.verdict, orientation: r.data.orientation, soldering: r.data.soldering, issues: r.data.issues, user: null } })
@@ -56,16 +54,9 @@ export async function checkPart(ref) {
   speak(summarize(ref, r))
 }
 
-export function completeTap(pt) {
-  pendingTap?.(pt)
-  pendingTap = null
-}
-
 export function closeCheck() {
   checkCtrl?.abort()
-  pendingTap?.(null)
-  pendingTap = null
-  setUi({ check: null, tapRequest: null })
+  setUi({ check: null })
 }
 
 /** The user's own call on a checked part. */
@@ -88,57 +79,9 @@ export function placeCurrent() {
 }
 
 // ---------------- calibration ----------------
+// Lining the camera up with the board lives in align.js (outline editor and following).
 
-/**
- * Two parts far apart that are visible from the given side (parts on that side, or
- * through-hole parts, whose pins show on both).
- */
-export function calibrationRefs(board, side = 'top') {
-  const parts = Object.values(board.parts).filter((q) => q.loc && ((q.loc.side === 'bottom') === (side === 'bottom') || packageGeometry(q).tht))
-  let best = null
-  for (let i = 0; i < parts.length; i++)
-    for (let j = i + 1; j < parts.length; j++) {
-      const d = Math.hypot(parts[i].loc.x - parts[j].loc.x, parts[i].loc.y - parts[j].loc.y)
-      if (!best || d > best.d) best = { d, refs: [parts[i].ref, parts[j].ref] }
-    }
-  return best?.refs ?? null
-}
-
-export function startCalibration(sideArg) {
-  const p = project.get()
-  const side = sideArg ?? currentSide(p)
-  const refs = p?.board ? calibrationRefs(p.board, side) : null
-  if (!refs) return toast('Needs a pick-and-place file')
-  if (!hasCamera(p)) return toast('Connect the camera first')
-  closeCheck()
-  setUi({ calibrating: { refs, taps: [], side } })
-  speak(`Tap ${sayRef(refs[0])} on the camera view.`)
-}
-
-export function calibrationTap(pt, aspect) {
-  const c = ui.get().calibrating
-  const p = project.get()
-  if (!c || !p) return
-  const taps = [...c.taps, pt]
-  if (taps.length < 2) {
-    setUi({ calibrating: { ...c, taps } })
-    speak(`Now ${sayRef(c.refs[1])}.`)
-    return
-  }
-  // People tap the middle of the part, which is the footprint centre (not the placement
-  // origin, which is pin 1 for through-hole headers).
-  const centre = (ref) => {
-    const part = p.board.parts[ref]
-    const e = packageExtent(packageGeometry(part))
-    return toBoard({ x: e.cx, y: e.cy }, part.loc)
-  }
-  const pairs = c.refs.map((ref, i) => ({ board: centre(ref), image: taps[i] }))
-  // Looking at the back, the board is flipped over: the image is a mirror of the top view.
-  const cal = solveCalibration(pairs, aspect, c.side === 'bottom')
-  dispatch({ type: 'calibration', side: c.side, calibration: cal })
-  setUi({ calibrating: null })
-  toast(cal ? 'Camera calibrated' : 'Calibration failed, try again')
-}
+export { startAlign as startCalibration } from './align.js'
 
 // ---------------- final review ("Done") ----------------
 
@@ -149,11 +92,12 @@ export async function runReview() {
   if (!p) return
   if (!hasCamera(p)) return toast('Connect the camera to review')
   const side = currentSide(p)
-  if (!calibrationFor(p, side)) {
-    toast('Calibrate the camera first')
-    return startCalibration(side)
+  if (!alignmentFor(p, side)) {
+    speak(`Let's line up the ${side === 'bottom' ? 'back' : 'front'} of the board first.`)
+    return startAlign(side, { then: { type: 'review' } })
   }
   closeCheck()
+  await syncAlign()
   reviewCtrl?.abort()
   const ctrl = new AbortController()
   reviewCtrl = ctrl

@@ -1,3 +1,5 @@
+import { applyH, solveHomography } from '../vision/homography.js'
+
 // Facts derived from the pick-and-place file. Used for "where is C8?", the board
 // map, and the neighbor list sent as context to the vision check.
 
@@ -89,6 +91,86 @@ export function solveCalibration(pairs, aspect, mirror = false) {
 }
 
 export function boardToImage(cal, pt) {
+  if (cal.H) return applyH(cal.H, pt)
   const z = mul(cal.a, c(cal.mirror ? -pt.x : pt.x, -pt.y))
   return { x: (z.re + cal.b.re) / cal.aspect, y: z.im + cal.b.im }
+}
+
+// ---------- outline calibration (board mm -> normalized image coords, with perspective) ----------
+// The user (or the board finder) puts the four corners of the board outline on the board in
+// the camera image. A homography through those corners maps every board point, including the
+// tilt of a phone that isn't straight overhead.
+
+/** The board rectangle in board mm (Y up), from the Gerber render's view box. */
+export function boardOutline(render) {
+  const [vx, vy, vw, vh] = render.viewBox
+  return { minX: vx + 0, maxX: vx + vw, minY: 0 - (vy + vh), maxY: 0 - vy, w: vw, h: vh }
+}
+
+/**
+ * The outline's corners as the camera sees that side face up, in screen order: top-left,
+ * top-right, bottom-right, bottom-left. The back is the board turned over left to right, so
+ * its left and right swap (the same way the back render is drawn).
+ */
+export function sideCorners(o, side) {
+  return side === 'bottom'
+    ? [
+        { x: o.maxX, y: o.maxY },
+        { x: o.minX, y: o.maxY },
+        { x: o.minX, y: o.minY },
+        { x: o.maxX, y: o.minY },
+      ]
+    : [
+        { x: o.minX, y: o.maxY },
+        { x: o.maxX, y: o.maxY },
+        { x: o.maxX, y: o.minY },
+        { x: o.minX, y: o.minY },
+      ]
+}
+
+/** Calibration from the outline's four corners in the image (normalized 0..1). */
+export function calibrationFromCorners(outline, side, corners) {
+  const H = solveHomography(sideCorners(outline, side), corners)
+  if (!H) return null
+  return { version: 2, side, corners: corners.map((p) => ({ x: p.x, y: p.y })), H, at: Date.now() }
+}
+
+/**
+ * Starting corners when nothing better is known: the board centred, filling most of the
+ * frame, turned `turns` quarter turns. `aspect` = video width / height.
+ */
+export function defaultCorners(outline, aspect, turns = 0) {
+  const turned = turns % 2 === 1
+  const bw = turned ? outline.h : outline.w
+  const bh = turned ? outline.w : outline.h
+  // Fit the board (bw × bh mm) into 70 % of the frame, in normalized units per axis.
+  const k = Math.min((0.7 * aspect) / bw, 0.7 / bh)
+  const hw = (bw * k) / aspect / 2
+  const hh = (bh * k) / 2
+  const box = [
+    { x: 0.5 - hw, y: 0.5 - hh },
+    { x: 0.5 + hw, y: 0.5 - hh },
+    { x: 0.5 + hw, y: 0.5 + hh },
+    { x: 0.5 - hw, y: 0.5 + hh },
+  ]
+  return [0, 1, 2, 3].map((i) => box[(i + turns) % 4])
+}
+
+/**
+ * The outline turned a quarter turn clockwise about its centre, keeping its shape on screen
+ * (`aspect` = video width / height, so the turn is square in pixels).
+ */
+export function turnCorners(corners, aspect) {
+  const cx = corners.reduce((s, p) => s + p.x, 0) / 4
+  const cy = corners.reduce((s, p) => s + p.y, 0) / 4
+  return corners.map((p) => {
+    const dx = (p.x - cx) * aspect
+    const dy = p.y - cy
+    return { x: cx + -dy / aspect, y: cy + dx }
+  })
+}
+
+/** Move every corner by the same map (normalized image coords), e.g. when the board was nudged. */
+export function mapCorners(corners, fn) {
+  return corners.map((p) => fn(p))
 }

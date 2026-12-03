@@ -142,6 +142,18 @@ export function parseCommand(transcript, board, plan = null, current = null) {
   const ref = board ? findRef(t, refs) : null
   const words = t.split(' ')
 
+  // Small talk and help (whole-utterance greetings only, so "hey next" still means next).
+  if (/^(hi|hello|hey|hiya|morning|good morning)( (parvis|there|again))?$/.test(t)) return { type: 'greet' }
+  if (/^(thanks|thank you|thank you parvis|thanks parvis|cheers|nice|awesome|great)$/.test(t)) return { type: 'thanks' }
+  if (/\bwhat can i (say|do)\b|\bwhat do i say\b|\bshow (me )?(the )?commands\b/.test(t)) return { type: 'help' }
+
+  // Lining the camera up with the board.
+  if (/\b(line up|re-?align|align|calibrate)\b/.test(t)) return { type: 'align' }
+  if (/\bfind (the )?board\b/.test(t)) return { type: 'find-board' }
+  if (/^(turn it|turn the outline|rotate( it)?)$/.test(t)) return { type: 'turn-outline' }
+  if (/^(save|save it|keep it|that'?s it|that'?s good)$/.test(t)) return { type: 'save-align' }
+  if (/\bclose( the)? review\b/.test(t)) return { type: 'close-review' }
+
   // Board view (before "back", which alone means undo).
   if (has(t, 'zoom', 'magnify', 'closer')) {
     if (ref) return { type: 'view', view: 'focus', ref }
@@ -197,4 +209,4 @@ export function parseCommand(transcript, board, plan = null, current = null) {
   return { type: 'unknown' }
 }
 
-export const HELP_TEXT = 'Say next, skip, back, C8 next, capacitors next, where is C8, zoom in, show the back, check, confirm, or ask a question.'
+export const HELP_TEXT = 'Try next, skip, back, C8 next, capacitors next, where is C8, zoom in, show the back, check, line up the board, or just ask me how to do something. I’ve put the full list on screen.'

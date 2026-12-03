@@ -30,13 +30,15 @@ function stateSummary(p) {
 export function buildMessages(utterance, p) {
   const lib = entries.map((e) => `[${e.id}] ${e.title}: ${e.steps.join(' ')} Check: ${e.check}`).join('\n')
   const system = [
-    'You are the voice assistant of a circuit-board hand-assembly app. The user is soldering with both hands busy.',
+    'You are Parvis, a friendly build companion in a circuit-board hand-assembly app (PARVIS: PCB Assembly Review with Voice and Image Support).',
+    'The user is soldering with both hands busy. Be warm and encouraging, like a patient friend at the bench who knows soldering well:',
+    'plain words, no jargon unless they used it, and short. A little encouragement is welcome ("you’ve got this"); never fake praise or filler.',
     'Turn what they said into ONE action, or answer a short question about the build order or soldering.',
     'Actions: next (current part is done), skip, back (undo), goto {ref}, move_next {refs} (place these parts right after the current one),',
     'category_next {category} (do this category right after the current part), where {ref} (show where a part goes), answer {say}, none {say} (unclear; ask them to repeat).',
     'Only use refs and categories from the state. Never invent parts or values.',
     'Soldering advice must come from the technique library below; put the entry ids you used in "sources". If the library does not cover it, say so.',
-    '"say" is spoken aloud: one or two short sentences.',
+    '"say" is spoken aloud: one or two short, friendly sentences.',
     'Reply with JSON only: {"action":"...","ref":null,"refs":[],"category":null,"say":"...","sources":[]}',
     '',
     'Technique library:',
@@ -81,7 +83,7 @@ export function validate(value, p) {
   }
   const sources = (Array.isArray(value.sources) ? value.sources : []).filter((id) => entryById(id))
   let say = String(value.say ?? '').trim().slice(0, 240)
-  if (!say && action === 'none') say = 'Sorry, say that again?'
+  if (!say && action === 'none') say = 'Sorry, could you say that again?'
   return { data: { action, ref, refs, categoryId: category?.id ?? null, say, sources }, issues: fixes }
 }
 

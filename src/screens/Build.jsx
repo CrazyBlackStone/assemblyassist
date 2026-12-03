@@ -96,7 +96,7 @@ export function Build({ navigate }) {
                 side={u.viewSide ?? partSide}
                 highlightRef={u.highlightRef}
                 activeRef={u.review?.activeRef ?? null}
-                calibrateRef={u.calibrating ? u.calibrating.refs[u.calibrating.taps.length] : (u.tapRequest?.ref ?? null)}
+                calibrateRef={null}
                 reviewItems={u.review?.items ?? null}
                 viewCmd={u.viewCmd}
                 onPick={(ref) => dispatch({ type: 'jump', ref })}

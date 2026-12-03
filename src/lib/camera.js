@@ -13,6 +13,8 @@ let videoEl = null
 export const registerVideo = (el) => {
   videoEl = el
 }
+/** The live video element (for small frames to find and follow the board). */
+export const getVideo = () => videoEl
 
 export async function openLocalCamera() {
   if (camera.get().localStream) return camera.get().localStream

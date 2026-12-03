@@ -94,7 +94,7 @@ const n = (v) => Math.round(v * 1e6)
 const xy = (p) => `X${n(p.x)}Y${n(p.y)}`
 
 function header(func) {
-  return [`%TF.GenerationSoftware,AssemblyAssist,demo*%`, `%TF.FileFunction,${func}*%`, '%FSLAX46Y46*%', '%MOMM*%', '%LPD*%']
+  return [`%TF.GenerationSoftware,PARVIS,demo*%`, `%TF.FileFunction,${func}*%`, '%FSLAX46Y46*%', '%MOMM*%', '%LPD*%']
 }
 
 function rectRegion(cx, cy, w, h, loc) {
@@ -165,7 +165,7 @@ function strokeLayer(func, side, key, width) {
 
 // IPC-D-356 netlist (CUST 1 = 0.001 mm): every pad with its pin number, so the app knows
 // exactly where pin 1 and each cathode are.
-const ipc = ['P  JOB   ASSEMBLY-ASSIST-DEMO', 'P  UNITS CUST 1', 'P  DIM   N']
+const ipc = ['P  JOB   PARVIS-DEMO', 'P  UNITS CUST 1', 'P  DIM   N']
 const num = (v) => `${v < 0 ? '-' : '+'}${String(Math.round(Math.abs(v) * 1000)).padStart(6, '0')}`
 const size4 = (v) => String(Math.round(v * 1000)).padStart(4, '0')
 for (const p of parts) {

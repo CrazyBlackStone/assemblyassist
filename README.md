@@ -1,6 +1,6 @@
-# Assembly Assist
+# PARVIS
 
-A browser app that guides hand assembly of a circuit board. A phone propped over the board streams its camera to the laptop. The app shows the next part and how it faces, renders the board from your Gerbers with every placed part on it, and has a vision model check each part's orientation (and its solder joints, unless you use paste) right after it is placed. Voice controls everything, so both hands can stay on the iron and tweezers. CS160 final project.
+**PCB Assembly Review with Voice and Image Support.** A browser app that guides hand assembly of a circuit board. A phone propped over the board streams its camera to the laptop. The app shows the next part and how it faces, renders the board from your Gerbers with every placed part on it, and has a vision model check each part's orientation (and its solder joints, unless you use paste) right after it is placed. Voice controls everything, so both hands can stay on the iron and tweezers. CS160 final project.
 
 Live: https://crazyblackstone.github.io/assemblyassist/
 
@@ -47,7 +47,7 @@ npm test
 
 Keyboard (works with a USB foot pedal): `Space` placed · `S` skip · `Z` back · `K` check · `Y` confirm · hold `T` to talk.
 
-Voice: *next, skip, back, C8 next, capacitors next, large parts next, go to U2, where is C8, zoom in, zoom on C8, show the back, do the back first, check, looks good, review*. Anything else, such as *"do the resistors before the LEDs"* or *"how do I fix a bridge?"*, goes to the language model, which can only act on parts and categories that exist on the board.
+Voice: you talk to **Parvis**, the build companion: warm, encouraging and short, because your hands are busy. The voice bar always shows three or four things you could say right now (tap one to say it), and **What can I say?** lists everything, with examples from your board: *next, skip, back, C8 next, capacitors next, large parts next, go to U2, where is C8, zoom in, show the back, do the back first, check, looks good, review, line up the board, find the board, save*. Anything else, such as *"do the resistors before the LEDs"* or *"how do I fix a bridge?"*, goes to the language model, which can only act on parts and categories that exist on the board.
 
 ## Supported files
 
@@ -115,9 +115,13 @@ For local development, either use the same settings (see `.env.example`) or put 
 
 The OpenRouter key lives only on the server (`/etc/aa-server/secrets.env`). Set a spending limit on it in OpenRouter, because anyone who finds the proxy URL can make calls on it. The proxy only allows chat and model-list requests.
 
-### Verification crops
+### Lining up the camera, and verification crops
 
-After a two-tap camera calibration (tap two highlighted parts on the video), each check crops just that part from a full-resolution frame. The crop is sized to its footprint and rotated to the part's reference orientation, so the prompt can say exactly where the pin-1 or cathode mark must be. Without calibration, the user taps the part instead.
+The camera panel draws the board over the video. To line it up, the app shows the board's own render inside an outline with four corner handles, every part as a dot, and the current part outlined. Drag the corners onto the board's corners, or tap **Find Board**: the app finds the board in the frame, works out which way round it is, and sharpens the corners against the render (`src/lib/vision/`). Four corners give a perspective map (homography), so a phone that isn't straight overhead still lines up.
+
+While you build, the app follows the board: small patches of it are tracked about twice a second. A nudged board is followed; if the board has gone (moved far, or a hand stayed over it), it is searched for again, and if it can't be found the outline turns red and asks you to re-align. Each side has its own alignment (the back is the board turned over left to right). If the side facing the camera is not the one being built, the app says so.
+
+Each check crops just that part from a full-resolution frame, sized to its footprint and turned to the part's reference orientation, so the prompt can say exactly where the pin-1 or cathode mark must be. The board is re-synced right before the photo. Nothing from the camera is stored: frames are compared in memory and dropped.
 
 ## Files the team owns
 

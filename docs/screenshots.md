@@ -1,4 +1,4 @@
-# Assembly Assist: screenshots
+# PARVIS: screenshots
 
 Screenshots are kept for every version ("era") of the app, newest first. Each era has its own folder under [`screenshots/`](screenshots/) and is never overwritten: a new look gets a new folder and a new row here.
 

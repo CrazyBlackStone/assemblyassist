@@ -5,6 +5,7 @@ import { defaultPlan, sequenceOf, moveRefs, moveCategory, categoryOf, enforceSid
 // Projects live in IndexedDB (Gerber files are too big for localStorage). The open
 // project is mirrored in a store and saved shortly after every change.
 
+// The database keeps its original name (from before the app was called PARVIS) so saved projects stay.
 const db = typeof indexedDB !== 'undefined' ? idbStore('assembly-assist', 'projects') : null
 const INDEX = 'index'
 

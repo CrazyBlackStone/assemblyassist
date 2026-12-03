@@ -61,7 +61,7 @@ async function callVision(messages) {
     const res = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       signal: ctrl.signal,
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, 'X-Title': 'Assembly Assist eval' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, 'X-Title': 'PARVIS eval' },
       body: JSON.stringify({ model, messages, max_tokens: TASKS.verify.maxTokens, temperature: 0, usage: { include: true } }),
     })
     const json = await res.json().catch(() => null)

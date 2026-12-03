@@ -94,7 +94,7 @@ export async function speakAI(text) {
         audio: { voice: TTS.voice, format: 'pcm16' },
         usage: { include: true },
         messages: [
-          { role: 'system', content: 'You are a text-to-speech voice. Read the user message aloud exactly as written, calmly and clearly. Do not add, drop or change any words.' },
+          { role: 'system', content: 'You are the voice of Parvis, a friendly build companion. Read the user message aloud exactly as written, in a warm, upbeat, relaxed voice, clearly and not too fast. Do not add, drop or change any words.' },
           { role: 'user', content: text },
         ],
       }),

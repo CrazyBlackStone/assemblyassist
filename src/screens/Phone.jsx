@@ -116,7 +116,7 @@ export function Phone({ code: initialCode }) {
       <main className="phone">
         <div style={{ marginTop: 32 }}>
           <div className="t-footnote muted" style={{ fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.02em' }}>
-            Assembly Assist
+            PARVIS
           </div>
           <h1 className="t-large">Phone Camera</h1>
         </div>

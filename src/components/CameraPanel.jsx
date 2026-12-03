@@ -4,9 +4,11 @@ import { useStore } from '../lib/store.js'
 import { camera, registerVideo, openLocalCamera } from '../lib/camera.js'
 import { pairing, startHost, pairUrl } from '../lib/pairing/pairing.js'
 import { ui } from '../state/ui.js'
-import { calibrationFor, currentSide } from '../state/projects.js'
+import { currentSide } from '../state/projects.js'
 import { crops } from '../lib/verify/verify.js'
-import { calibrationTap, completeTap, closeCheck, confirmCheck, checkPart, startCalibration, closeReview } from '../lib/verify/flow.js'
+import { closeCheck, confirmCheck, checkPart, closeReview } from '../lib/verify/flow.js'
+import { startAlign, alignmentFor, followBoard, tracking, resetFollow } from '../lib/verify/align.js'
+import { AlignBoard, LiveOutline, useVideoRect } from './BoardOverlay.jsx'
 import { setUi } from '../state/ui.js'
 import { ISSUE_LABELS } from '../lib/ai/tasks/verify.js'
 import { Icon, AiBadge, MarkWrong } from './ui.jsx'
@@ -57,54 +59,84 @@ export function CameraPanel({ project }) {
   }
 
   const onTap = (e) => {
-    if (!stream) return
+    if (!stream || u.aligning) return
     const pt = toVideo(e)
     if (pt.x < 0 || pt.x > 1 || pt.y < 0 || pt.y > 1) return
-    if (u.calibrating) return calibrationTap(pt, aspect)
-    if (u.tapRequest) return completeTap(pt)
     setZoom((z) => (z.z > 1 ? { z: 1, x: 0.5, y: 0.5 } : { z: 2.5, x: pt.x, y: pt.y }))
   }
 
+  const rect = useVideoRect(boxRef, aspect)
+  const side = currentSide(project)
+  const cal = alignmentFor(project, side)
+  const t = useStore(tracking)
+
+  // Follow the board while building: about twice a second, unless something else is on screen.
+  useEffect(() => {
+    if (!stream) return
+    resetFollow()
+    const id = setInterval(() => followBoard().catch(() => {}), 500)
+    return () => clearInterval(id)
+  }, [stream, project.id])
+
+  // Editing the outline: no zoom, so the outline sits on the whole picture.
+  useEffect(() => {
+    if (u.aligning) setZoom({ z: 1, x: 0.5, y: 0.5 })
+  }, [u.aligning])
+
   const overlay = (u.check && u.check.status !== 'tap') || u.review
-  const calibrated = Boolean(calibrationFor(project, currentSide(project)))
-  const promptRef = u.calibrating ? u.calibrating.refs[u.calibrating.taps.length] : u.tapRequest?.ref
+  const sideName = side === 'bottom' ? 'back' : 'front'
+  const zoomStyle = { transformOrigin: `${zoom.x * 100}% ${zoom.y * 100}%`, transform: overlay ? undefined : `scale(${zoom.z})` }
+  const lost = t.status === 'lost' || t.status === 'wrong-side'
 
   return (
     <section className="panel p3 glass" aria-label="Camera">
       <div className={`video-wrap ${stream ? 'live' : ''} ${overlay ? 'blur' : ''}`} ref={boxRef}>
-        <video
-          ref={videoRef}
-          muted
-          playsInline
-          autoPlay
-          style={{ transformOrigin: `${zoom.x * 100}% ${zoom.y * 100}%`, transform: overlay ? undefined : `scale(${zoom.z})` }}
-        />
-        {stream && <div className={`tapzone ${promptRef ? 'active' : ''}`} onClick={onTap} />}
+        <video ref={videoRef} muted playsInline autoPlay style={zoomStyle} />
+        {stream && !overlay && !u.aligning && project.render && (
+          <div className="overlay-zoom" style={zoomStyle}>
+            <LiveOutline project={project} cal={cal} rect={rect} lost={lost} />
+          </div>
+        )}
+        {stream && !u.aligning && <div className="tapzone" onClick={onTap} />}
+        {stream && u.aligning && project.render && <AlignBoard project={project} rect={rect} aspect={aspect} />}
       </div>
 
       {!stream && (source === 'phone' ? <PairInline pair={pair} /> : <LocalCamPrompt error={cam.error} />)}
 
-      {promptRef && !overlay && (
-        <div className="prompt glass">
-          <Icon name="target" />
-          Tap <b>{promptRef}</b>
-          <button className="btn icon sm ghost" onClick={() => (u.calibrating ? setUi({ calibrating: null }) : closeCheck())} aria-label="Cancel">
-            <Icon name="x" />
-          </button>
-        </div>
+      {stream && !overlay && !u.aligning && project.render && (
+        <>
+          {!cal ? (
+            <div className="prompt glass">
+              <Icon name="board" />
+              <span>Line up the {sideName} of the board</span>
+              <button className="btn sm primary" onClick={() => startAlign(side)}>
+                Align
+              </button>
+            </div>
+          ) : lost ? (
+            <div className="prompt glass warn">
+              <Icon name="board" />
+              <span>{t.note}</span>
+              <button className="btn sm primary" onClick={() => startAlign(side)}>
+                Re-align
+              </button>
+            </div>
+          ) : null}
+        </>
       )}
 
-      {stream && !overlay && !promptRef && (
+      {stream && !overlay && !u.aligning && (
         <div className="corner tr">
-          <button className={`btn icon ${calibrated ? 'on' : ''}`} onClick={() => startCalibration()} title={calibrated ? 'Recalibrate camera' : 'Calibrate camera'} aria-label="Calibrate camera">
+          <button className={`btn icon ${cal ? 'on' : ''}`} onClick={() => startAlign(side)} title={cal ? 'Line the board up again' : 'Line up the board'} aria-label="Line up the board">
             <Icon name="target" />
           </button>
         </div>
       )}
-      {stream && !overlay && (
+      {stream && !overlay && !u.aligning && (
         <div className="corner tl">
           <span className="chip">
             <span className="dot placed" /> {source === 'phone' ? 'Phone' : 'Camera'}
+            {cal && <span className="faint"> · {t.status === 'followed' && Date.now() - t.at < 2500 ? t.note : `${sideName} lined up`}</span>}
           </span>
         </div>
       )}

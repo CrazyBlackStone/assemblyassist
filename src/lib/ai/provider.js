@@ -27,7 +27,7 @@ export function authHeaders(provider) {
   h.Authorization = `Bearer ${KEYS[provider]}`
   if (provider === 'openrouter' && typeof window !== 'undefined') {
     h['HTTP-Referer'] = window.location.origin
-    h['X-Title'] = 'Assembly Assist'
+    h['X-Title'] = 'PARVIS'
   }
   return h
 }

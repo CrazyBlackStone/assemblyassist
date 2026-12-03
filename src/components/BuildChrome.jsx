@@ -1,9 +1,11 @@
 import { useEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { useStore } from '../lib/store.js'
 import { ui, setUi } from '../state/ui.js'
 import { dispatch } from '../state/projects.js'
 import { usage, costSummary, formatUsd } from '../state/logs.js'
-import { voice, pttDown, pttUp, setHandsFree, runCommand } from '../lib/voice/controller.js'
+import { voice, pttDown, pttUp, setHandsFree, runCommand, handleUtterance } from '../lib/voice/controller.js'
+import { suggestions, phrasebook, GREETING, NAME } from '../lib/voice/companion.js'
 import { packageGeometry } from '../lib/bom/packages.js'
 import { categoryOf } from '../lib/plan/plan.js'
 import { entryById } from '../lib/ai/tasks/assistant.js'
@@ -82,6 +84,9 @@ const tips = library.tips ?? {}
 /** Bottom bar: what was heard, what the app says, and a one-line tip for the current part. */
 export function VoiceBar({ project }) {
   const v = useStore(voice)
+  const u = useStore(ui)
+  const chips = suggestions(project, u)
+  const say = (text) => (/what can i say/i.test(text) ? setUi({ phrasebook: true }) : handleUtterance(text))
   const part = project.current ? project.board.parts[project.current] : null
   const family = part ? packageGeometry(part).family : null
   const cat = part ? categoryOf(project.plan, part.ref) : null
@@ -131,7 +136,7 @@ export function VoiceBar({ project }) {
               )}
             </>
           ) : (
-            <span className="faint">{cat ? cat.name : 'Hold the mic or press T to talk'}</span>
+            <span className="faint">{v.say || !cat ? `Hold the mic or press T and talk to ${NAME}` : cat.name}</span>
           )}
         </div>
         <div className="vsay">
@@ -153,15 +158,73 @@ export function VoiceBar({ project }) {
               )}
             </>
           ) : (
-            <span>{guidance}</span>
+            <span>{Object.keys(project.status).length ? guidance : GREETING}</span>
           )}
         </div>
+        {chips.length > 0 && (
+          <div className="vsuggest">
+            <span className="faint">Try saying</span>
+            {chips.map((c) => (
+              <button key={c} className="saychip" onClick={() => say(c)} title="Tap to say it">
+                “{c}”
+              </button>
+            ))}
+          </div>
+        )}
         {v.error && <div className="err-text">{v.error}</div>}
       </div>
-      <button className={`btn sm ${v.handsFree ? 'on' : ''}`} onClick={() => setHandsFree(!v.handsFree)} aria-pressed={v.handsFree} title="Listen without holding the button">
-        {v.handsFree ? 'Listening' : 'Hands-Free'}
-      </button>
+      <div className="vside">
+        <button className={`btn sm ${v.handsFree ? 'on' : ''}`} onClick={() => setHandsFree(!v.handsFree)} aria-pressed={v.handsFree} title="Listen without holding the button">
+          {v.handsFree ? 'Listening' : 'Hands-Free'}
+        </button>
+        <button className="btn sm plain" onClick={() => setUi({ phrasebook: true })} title="Everything you can say">
+          <Icon name="list" /> What can I say?
+        </button>
+      </div>
+      {/* In the page body: inside the glass bar a fixed-position sheet would be trapped in the bar. */}
+      {u.phrasebook && createPortal(<Phrasebook project={project} onSay={(text) => (setUi({ phrasebook: false }), handleUtterance(text))} />, document.body)}
     </footer>
+  )
+}
+
+/** Everything you can say to Parvis, with examples from this board. Tap one to say it. */
+function Phrasebook({ project, onSay }) {
+  useEffect(() => {
+    const onKey = (e) => e.key === 'Escape' && setUi({ phrasebook: false })
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  return (
+    <div className="scrim" onClick={() => setUi({ phrasebook: false })}>
+      <div className="sheet phrasebook" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="What you can say">
+        <div className="card-row">
+          <div>
+            <h2 className="t-title2" style={{ margin: 0 }}>Things you can say</h2>
+            <div className="muted t-subhead">Hold the mic (or press T), or turn on Hands-Free and just talk. Tap any of these to try it.</div>
+          </div>
+          <span className="spacer" />
+          <button className="btn sm" onClick={() => setUi({ phrasebook: false })}>
+            Done
+          </button>
+        </div>
+        <div className="phrase-groups">
+          {phrasebook(project).map((g) => (
+            <section key={g.title} className="phrase-group">
+              <h3 className="t-footnote muted">{g.title}</h3>
+              {g.items.map(([phrase, what]) => (
+                <button key={phrase} className="phrase" onClick={() => onSay(phrase)}>
+                  <span className="saychip">“{phrase}”</span>
+                  {what && <span className="muted t-footnote">{what}</span>}
+                </button>
+              ))}
+            </section>
+          ))}
+        </div>
+        <p className="muted t-footnote" style={{ margin: 0 }}>
+          Not sure how to say it? Just ask in your own words, like “can we do the LEDs after this?” or “what’s the trick for tiny parts?” I’ll work it out.
+        </p>
+      </div>
+    </div>
   )
 }
 

@@ -1,4 +1,4 @@
-# Assembly Assist: design and decisions
+# PARVIS: design and decisions
 
 ## Flow
 
@@ -19,7 +19,9 @@ Workspace (projects) → Setup (files, options, phone, order) → Build (rail ·
 | KiCad footprints and models, measured fit, setup check | `src/lib/models/`, `src/lib/ai/tasks/modelCheck.js` |
 | BOM/CPL parsing, polarity rules | `src/lib/bom/` |
 | Order: categories, drag and drop | `src/lib/plan/plan.js`, `src/components/BomList.jsx` |
-| Camera panel, calibration, check and review overlays | `src/components/CameraPanel.jsx`, `src/lib/verify/` |
+| Camera panel, check and review overlays | `src/components/CameraPanel.jsx`, `src/lib/verify/` |
+| Board outline over the camera: editor, finding and following the board | `src/components/BoardOverlay.jsx`, `src/lib/verify/align.js`, `src/lib/vision/` |
+| Parvis: replies, suggestions, phrasebook | `src/lib/voice/companion.js`, `src/lib/voice/controller.js` |
 | Voice: capture, speech-to-text, grammar, assistant | `src/lib/voice/`, `src/lib/ai/tasks/assistant.js` |
 | Model config, keys, prices | `src/config/ai.js` |
 | Provider layer, cost meter, failure log | `src/lib/ai/provider.js`, `src/state/logs.js`, `src/components/LogSheet.jsx` |
@@ -55,7 +57,10 @@ Workspace (projects) → Setup (files, options, phone, order) → Build (rail ·
 - **One view for both panels.** `src/lib/view.js` maps board coordinates to the screen from the 3D camera's heading and the side; panel 1's close-up uses the same mapping, so the part points the same way in both, also after rotating or turning the board over.
 - **Turning the board over.** The 3D board turns about its own Y axis (left and right swap, like turning a real board over); it does so by itself when the build reaches the other side's parts. The view follows the current part by default.
 - **Gerbers drive the board view.** Tracespace renders both sides as textures for the 3D board; the CPL is checked against the outline and re-centred (with a note) when it uses a different origin. Without Gerbers the outline comes from the parts.
-- **Calibrated crops.** Two taps map board millimetres to camera pixels. Each check crops one part, sized to its footprint, from a full-resolution frame of the same video track, and rotates it to the reference orientation. The prompt then says where the mark must be ("top-left", "left").
+- **Lining up the camera by the board outline** (`src/lib/verify/align.js`, `src/lib/vision/`). The user puts the outline's four corners on the board, or the app finds the board (largest region whose colour differs from the frame edge), picks its turn and side by comparing edges with the front and back renders, and sharpens the corners against the render. A homography through the corners maps board mm to the image, tilt included. Two-tap calibrations from older projects are converted on the fly.
+- **Following the board.** About twice a second, small textured patches of the board are found again by correlation; an affine fit (with outliers dropped) moves the outline with the board. After a few misses the board is searched for again; if it can't be found, or the other side is up, the user is told.
+- **Calibrated crops.** Each check crops one part, sized to its footprint, from a full-resolution frame of the same video track, and rotates it to the reference orientation. The prompt then says where the mark must be ("top-left", "left").
+- **Parvis, the companion.** Replies are warm and short, with a small "nice" on each part and milestones (halfway, last few, a side done). The voice bar always shows what you could say now; a sheet lists everything with the board's own refs. The assistant model and the AI voice are given the same persona.
 - **Soldering check is a project setting.** With paste, the model is asked about placement and orientation only, and solder issues it reports anyway are dropped.
 - **No all-clear.** The best result is "AI sees no problem — confirm with your own eyes"; the user taps Good or ✕.
 - **Speech to text through a model**, with the board's ref des and category names passed as vocabulary hints. Simple commands are parsed locally. The language model only handles the rest, and it can only name parts that exist.
@@ -108,4 +113,4 @@ Still to do:
 - Orientation drawings and crops assume KiCad's zero-rotation convention; JLCPCB CPL rotations differ for some packages. The board silkscreen is the final authority.
 - Through-hole headers are assumed to have their origin on pin 1 (KiCad). A CPL that uses the part centre shifts them by half the header. SMD parts don't have this problem when the paste layer or netlist is there: their bodies sit on their real pads.
 - Bottom-side placement assumes the KiCad/Allegro convention (footprint mirrored left–right). The netlist, when present, gives exact pads either way.
-- The verification crop assumes the phone is roughly overhead; strong tilt needs a recalibration closer to the parts being checked.
+- Finding the board needs it to differ in colour from what is around it (a green board on a green mat won't be found; drag the corners instead). Very tall parts lean in a tilted view: the outline is the board's surface.
