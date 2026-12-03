@@ -94,6 +94,7 @@ Live at `https://77-112-195-185.sslip.io` (us-east-2, t4g.small). Server files a
 | `/admin` | Status, logs, exec and deploy, with a bearer token (same power as SSH with sudo). |
 | `/health` | Health check. |
 | `/ai/usage` | Everyone's AI cost, added up by the proxy (`server/usage.mjs` in this repo; see `server/README.md`). Until it is deployed the app's cost sheet says the server doesn't report totals yet. |
+| `/accounts` | Each user's boards, with an optional password (`server/accounts.mjs` in this repo; see `server/README.md`). Until it is deployed, signing in says the accounts server can't be reached. |
 
 Still to do:
 1. A real hostname, so the admin token can be stored for Claude. An `sslip.io` name is an IP address, and no credential can be attached to it.

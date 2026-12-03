@@ -36,7 +36,13 @@ export function newProject(name = 'Untitled board') {
 
 export const workspace = createStore({ key: null, storage: null, initial: { loaded: false, projects: [] } })
 
-function summary(p) {
+// Other modules (accounts) hear about every save and delete without this file knowing them.
+const savedListeners = new Set()
+const deletedListeners = new Set()
+export const onProjectSaved = (fn) => (savedListeners.add(fn), () => savedListeners.delete(fn))
+export const onProjectDeleted = (fn) => (deletedListeners.add(fn), () => deletedListeners.delete(fn))
+
+export function projectSummary(p) {
   const total = sequenceOf(p.plan).length
   const placed = Object.values(p.status).filter((s) => s === STATUS.placed).length
   return { id: p.id, name: p.name, createdAt: p.createdAt, updatedAt: p.updatedAt, placed, total, hasRender: Boolean(p.render), demo: p.demo === true ? 1 : (p.demo ?? 0) }
@@ -56,17 +62,20 @@ async function writeIndex(list) {
 export async function saveProject(p) {
   if (db) await set(`project:${p.id}`, p, db)
   const list = workspace.get().projects.filter((x) => x.id !== p.id)
-  await writeIndex([summary(p), ...list].sort((a, b) => b.updatedAt - a.updatedAt))
+  await writeIndex([projectSummary(p), ...list].sort((a, b) => b.updatedAt - a.updatedAt))
+  savedListeners.forEach((fn) => fn(p))
 }
 
 export async function readProject(id) {
   return db ? ((await get(`project:${id}`, db)) ?? null) : null
 }
 
-export async function deleteProject(id) {
+/** `localOnly`: remove it from this device but not from the user's account (signing out). */
+export async function deleteProject(id, { localOnly = false } = {}) {
   if (db) await del(`project:${id}`, db)
   await writeIndex(workspace.get().projects.filter((x) => x.id !== id))
   if (project.get()?.id === id) project.set(null)
+  deletedListeners.forEach((fn) => fn(id, { localOnly }))
 }
 
 export async function renameProject(id, name) {

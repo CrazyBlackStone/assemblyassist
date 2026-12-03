@@ -22,7 +22,7 @@ npm test
 
 ## Screens
 
-- **Workspace**: your projects, each with a board thumbnail and progress. Projects are stored in the browser (IndexedDB). The Light / Dark / Auto switch sets the appearance.
+- **Workspace**: your projects, each with a board thumbnail and progress. Projects are stored in the browser (IndexedDB), and in your account when you sign in (below). The Light / Dark / Auto switch sets the appearance.
 - **Setup**: drop the fabrication zip (or loose files) from any EDA tool, plus the CPL, an optional BOM and the IPC-D-356 netlist (recommended when some parts have unknown packages; the row says which); turn the soldering check off for solder paste; choose camera, microphone and where Parvis talks; pair the phone by QR code; drag the BOM into the order you want (front and back are ordered separately), or ask for a suggested order.
 - **Build order**: by placement difficulty, not part type, measured from each part's pads:
   1. Fine pitch & hidden pads: QFN, BGA, pitch of 0.65 mm or less, USB-C.
@@ -48,6 +48,20 @@ npm test
 Keyboard (works with a USB foot pedal): `Space` placed · `S` skip · `Z` back · `K` check · `Y` confirm · hold `T` to talk.
 
 Voice: you talk to **Parvis**, the build companion: warm, encouraging and short, because your hands are busy. The voice bar always shows three or four things you could say right now (tap one to say it), and **What can I say?** lists everything, with examples from your board: *next, skip, back, C8 next, capacitors next, large parts next, go to U2, where is C8, zoom in, show the back, do the back first, check, looks good, review, line up the board, find the board, save*. Anything else, such as *"do the resistors before the LEDs"* or *"how do I fix a bridge?"*, goes to the language model, which can only act on parts and categories that exist on the board.
+
+## Accounts
+
+**Sign In** on the Projects page keeps your boards in an account, so you can open them, and add new ones, from any computer or phone. A name is enough; a password is optional and can be added, changed or removed later.
+
+- **Without a password, anyone who knows the name can open, change or delete its boards.** The sign-in sheet says so.
+- **Saving:** boards made while signed in are saved to the account a couple of seconds after every change. Boards that were on the device before you signed in stay on the device until you press **Save to Your Account**. Each card says where the board is: *In your account*, *Saving…*, *Not saved to account yet*, or *This device only*.
+- **Another device:** boards that are in the account but not on this device show a cloud; opening one downloads it. A board changed on another device is downloaded again when it is opened. If it was changed on both, nothing is lost: this device's version is kept as "… (this device)".
+- **Offline:** boards are still kept on the device, and changes go to the account when the server is back.
+- **Signing out** removes the account's boards from this device (they stay in the account), for shared bench computers, unless you tick **Keep my boards on this device**. A board whose latest changes didn't reach the account stays.
+- **Passwords** are stored as scrypt hashes and sign-in tokens as SHA-256 hashes. Wrong passwords are rate-limited. Changing the password signs out your other devices.
+- **Limits:** 200 boards and 500 MB (compressed) per account.
+
+The server side is `server/accounts.mjs`, served at `/accounts` on the EC2 server (see [server/README.md](server/README.md)). Until it is deployed, signing in says the accounts server can’t be reached. The demo board is never saved to an account.
 
 ## Supported files
 
@@ -162,3 +176,5 @@ The phone opens the QR code's link and streams over WebRTC (PeerJS). If campus W
 ## Privacy
 
 Camera frames and crops stay in memory and are never stored; only the crop of the part being checked is sent to the model. Don't point the camera at confidential designs.
+
+Boards in an account (design files, build order and progress, no photos) are kept on the PARVIS server. Keep confidential designs on the device only, signed out.

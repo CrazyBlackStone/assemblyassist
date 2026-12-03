@@ -163,3 +163,14 @@ export const PAIRING = {
   /** Optional URL returning {"iceServers": [...]} with short-lived TURN credentials (e.g. the EC2 server's /turn). */
   iceUrl: env.VITE_ICE_URL || '',
 }
+
+const origin = (u) => {
+  try {
+    return new URL(u).origin
+  } catch {
+    return ''
+  }
+}
+
+/** Accounts (server/accounts.mjs): each user's boards, kept on the server. Defaults to /accounts on the AI proxy's host. */
+export const ACCOUNTS_URL = (env.VITE_ACCOUNTS_URL || (PROXY_URL && origin(PROXY_URL) ? `${origin(PROXY_URL)}/accounts` : '')).replace(/\/$/, '')

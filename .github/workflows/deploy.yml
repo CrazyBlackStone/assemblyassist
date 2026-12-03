@@ -36,6 +36,7 @@ jobs:
           VITE_PEER_PORT: '443'
           VITE_PEER_PATH: /pair
           VITE_ICE_URL: https://77-112-195-185.sslip.io/turn
+          VITE_ACCOUNTS_URL: https://77-112-195-185.sslip.io/accounts
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request'
         with:

@@ -9,6 +9,7 @@ import { recordCall } from './state/logs.js'
 import { handleClip, handleUtterance } from './lib/voice/controller.js'
 import { ensureDemo, regenerateIfStale } from './lib/projects/load.js'
 import { refreshCatalog } from './lib/ai/catalog.js'
+import { startAccountSync, freshest } from './lib/account/account.js'
 import { Workspace } from './screens/Workspace.jsx'
 import { Setup } from './screens/Setup.jsx'
 import { Build } from './screens/Build.jsx'
@@ -29,7 +30,10 @@ export default function App() {
     if (isPhone) return
     loadWorkspace()
       .then(ensureDemo)
-      .finally(() => setReady(true))
+      .finally(() => {
+        setReady(true)
+        startAccountSync()
+      })
     refreshCatalog()
   }, [isPhone])
 
@@ -40,16 +44,19 @@ export default function App() {
 
   useEffect(() => {
     if (projectId)
-      openProject(projectId).then(async (x) => {
-        if (!x) return navigate('/')
-        // Saved by an older version: regenerate from the saved files so it gets the fixes.
-        const fresh = await regenerateIfStale(x).catch(() => null)
-        if (fresh && project.get()?.id === fresh.id) {
-          project.set(fresh)
-          await saveProject(fresh)
-          showToast('Board regenerated with the latest fixes')
-        }
-      })
+      // Signed in: a newer copy in the account (changed on another device) comes down first.
+      freshest(projectId)
+        .then(() => openProject(projectId))
+        .then(async (x) => {
+          if (!x) return navigate('/')
+          // Saved by an older version: regenerate from the saved files so it gets the fixes.
+          const fresh = await regenerateIfStale(x).catch(() => null)
+          if (fresh && project.get()?.id === fresh.id) {
+            project.set(fresh)
+            await saveProject(fresh)
+            showToast('Board regenerated with the latest fixes')
+          }
+        })
     else project.set(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId])
