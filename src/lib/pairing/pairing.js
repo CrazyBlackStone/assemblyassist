@@ -16,7 +16,7 @@ const CODE_KEY = 'aa:pairCode'
 export const pairing = createStore({
   key: null,
   storage: null,
-  initial: { role: null, status: 'off', code: null, error: null, stream: null, phoneInfo: null, phoneTorch: null, phoneSpeaking: 0 },
+  initial: { role: null, status: 'off', code: null, error: null, stream: null, phoneInfo: null, phoneTorch: null, phoneFocus: null, phoneSpeaking: 0 },
 })
 
 const setP = (patch) => pairing.set((s) => ({ ...s, ...patch }))
@@ -117,7 +117,7 @@ function openHost(code, attempt = 0) {
     conn.on('close', () => {
       if (host?.conn === conn) {
         host.conn = null
-        setP({ status: 'waiting', stream: null, phoneInfo: null, phoneTorch: null })
+        setP({ status: 'waiting', stream: null, phoneInfo: null, phoneTorch: null, phoneFocus: null })
       }
     })
   })
@@ -153,6 +153,8 @@ function handleHostMessage(msg) {
   if (msg.type === 'hello') setP({ phoneInfo: msg.info ?? null })
   // Whether the phone can switch its flashlight, and whether it is on.
   if (msg.type === 'torch-state') setP({ phoneTorch: { supported: Boolean(msg.supported), on: Boolean(msg.on) } })
+  // What the phone's camera lets us do with its focus, how it is focused, and its lenses.
+  if (msg.type === 'focus-state') setP({ phoneFocus: phoneFocusOf(msg) })
   if (msg.type === 'speaking') setP({ phoneSpeaking: msg.on ? Date.now() : 0 })
   if (msg.type === 'still' || msg.type === 'still-error') {
     const waiter = host.pending.get(msg.id)
@@ -163,6 +165,23 @@ function handleHostMessage(msg) {
     }
   }
   hostMessageHandler?.(msg)
+}
+
+const MODES = ['auto', 'point', 'manual', 'own']
+/** The phone's focus report, kept to the shape the camera panel expects (it comes over the network). */
+export function phoneFocusOf(msg) {
+  const m = msg?.can?.manual
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+  const manual = m && num(m.min) !== null && num(m.max) !== null && m.max > m.min ? { min: m.min, max: m.max, step: num(m.step) ?? (m.max - m.min) / 100 } : null
+  const lenses = Array.isArray(msg?.lenses) ? msg.lenses.filter((l) => typeof l?.id === 'string' && typeof l?.label === 'string').slice(0, 12).map((l) => ({ id: l.id.slice(0, 200), label: l.label.slice(0, 80) })) : []
+  return {
+    can: { auto: Boolean(msg?.can?.auto), point: Boolean(msg?.can?.point), manual },
+    mode: MODES.includes(msg?.mode) ? msg.mode : 'own',
+    distance: num(msg?.distance),
+    tapped: Boolean(msg?.tapped),
+    lenses,
+    lens: lenses.some((l) => l.id === msg?.lens) ? msg.lens : null,
+  }
 }
 
 export function onPhoneMessage(fn) {

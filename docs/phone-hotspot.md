@@ -25,7 +25,7 @@ The phone needs a working data connection, and the hotspot must be allowed on yo
 4. **On the laptop**, open https://crazyblackstone.github.io/assemblyassist/ and your project's **Setup** with **Camera: Phone**. A QR code and a 6-letter code appear there, and in the camera panel of the build screen until a phone connects.
 5. **On the phone**, scan the QR code with the camera app. It opens in Safari (iPhone) or Chrome (Android). Tap **Connect** and allow the camera (and the microphone, if the project uses the phone's mic).
 6. **Check the laptop**: the phone card in Setup changes to **Streaming**, and the camera panel on the build screen shows the video.
-7. Prop the phone 15–25 cm above the board, camera facing down. Keep the phone page open in the foreground; the app keeps the screen awake.
+7. Prop the phone 20–30 cm above the board, camera facing down (closer than that, many phones can’t focus; crop the picture to the board instead). Keep the phone page open in the foreground; the app keeps the screen awake.
 
 ## If it doesn't connect
 

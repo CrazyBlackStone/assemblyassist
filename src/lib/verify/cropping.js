@@ -1,6 +1,6 @@
 import { project, dispatch, currentSide } from '../../state/projects.js'
 import { ui, setUi, toast } from '../../state/ui.js'
-import { alignmentFor, pauseFollow } from './align.js'
+import { alignmentFor, pauseFollow, resetFollow } from './align.js'
 import { boardOutline, calibrationFromCorners } from '../geometry/board.js'
 import { cleanCrop, sameCrop, recropCorners, toWhole } from '../crop.js'
 import { setSourceCrop } from '../camera.js'
@@ -75,4 +75,19 @@ export function changeCrop(next, { applied = false } = {}) {
   if (lost.length) toast(`The board is outside the new crop: line up the ${lost.map((s) => (s === 'top' ? 'front' : 'back')).join(' and ')} again.`, 5000)
   else toast(crop ? 'Camera cropped' : 'Using the whole camera picture')
   return lost
+}
+
+/**
+ * The phone switched to another lens: the board is now elsewhere in the picture, at another
+ * size, so the crop and the outline start again.
+ */
+export function lensChanged() {
+  const p = project.get()
+  if (p?.settings.cameraSource !== 'phone') return
+  const redo = Boolean(cropOf(p) || alignmentFor(p, 'top') || alignmentFor(p, 'bottom'))
+  for (const side of ['top', 'bottom']) if (alignmentFor(p, side)) dispatch({ type: 'calibration', side, calibration: null })
+  if (cropOf(p)) dispatch({ type: 'setting', key: 'cameraCrop', value: null })
+  if (ui.get().cropping) setUi({ cropping: null })
+  resetFollow()
+  toast(redo ? 'The phone switched lens: crop and line up the board again.' : 'The phone switched lens.', 5000)
 }

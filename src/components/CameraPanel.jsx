@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import { useStore } from '../lib/store.js'
-import { camera, registerVideo, openLocalCamera, switchTorch, setSourceCrop, wholeStream } from '../lib/camera.js'
+import { camera, registerVideo, openLocalCamera, switchTorch, setSourceCrop, wholeStream, focusState } from '../lib/camera.js'
+import { focusOnBoard } from '../lib/verify/focusing.js'
+import { FocusPanel } from './Focus.jsx'
 import { cropOf, startCrop, cancelCrop, saveCrop } from '../lib/verify/cropping.js'
 import { CropEditor } from './CropEditor.jsx'
 import { pairing, startHost, pairUrl } from '../lib/pairing/pairing.js'
@@ -29,6 +31,10 @@ export function CameraPanel({ project }) {
   const boxRef = useRef(null)
   const [aspect, setAspect] = useState(16 / 9)
   const [zoom, setZoom] = useState({ z: 1, x: 0.5, y: 0.5 })
+  const [focusOpen, setFocusOpen] = useState(false)
+  const [lastFocus, setLastFocus] = useState(null) // what the Focus button last focused on
+  const focus = source === 'phone' ? pair.phoneFocus : cam.localFocus
+  const focusBoard = () => focusOnBoard().then(setLastFocus)
 
   useEffect(() => {
     const v = videoRef.current
@@ -141,7 +147,18 @@ export function CameraPanel({ project }) {
       {stream && !overlay && !u.aligning && (
         <div className="corner tr">
           <button className={`btn sm crop-btn ${crop ? 'on' : ''}`} onClick={startCrop} title={crop ? 'Change which part of the camera picture is used' : 'Use only part of the camera picture'} aria-label="Crop the camera picture">
-            <Icon name="crop" /> {crop ? 'Cropped' : 'Crop'}
+            <Icon name="crop" /> <span className="label">{crop ? 'Cropped' : 'Crop'}</span>
+          </button>
+          <button
+            className={`btn sm text-btn focus-btn ${focusOpen ? 'on' : ''}`}
+            onClick={() => {
+              setFocusOpen(true)
+              focusBoard()
+            }}
+            title="Focus the camera on the board"
+            aria-label="Focus the camera"
+          >
+            <Icon name="focus" /> <span className="label">Focus</span>
           </button>
           {torch?.supported && (
             <button className={`btn icon ${torch.on ? 'on' : ''}`} onClick={() => switchTorch(source, !torch.on)} title={torch.on ? 'Turn the flashlight off' : 'Turn the flashlight on'} aria-label="Flashlight" aria-pressed={torch.on}>
@@ -153,11 +170,12 @@ export function CameraPanel({ project }) {
           </button>
         </div>
       )}
+      {stream && focusOpen && !overlay && !u.aligning && <FocusPanel source={source} focus={focus ?? focusState(source)} last={lastFocus} onFocusBoard={focusBoard} onClose={() => setFocusOpen(false)} />}
       {stream && !overlay && !u.aligning && (
         <div className="corner tl">
           <span className="chip">
             <span className="dot placed" /> {source === 'phone' ? 'Phone' : 'Camera'}
-            {cal && <span className="faint"> · {t.status === 'followed' && Date.now() - t.at < 2500 ? t.note : `${sideName} lined up`}</span>}
+            {cal && <span className="faint chip-note"> · {t.status === 'followed' && Date.now() - t.at < 2500 ? t.note : `${sideName} lined up`}</span>}
           </span>
         </div>
       )}
@@ -179,7 +197,7 @@ function PairInline({ pair }) {
       {qr ? <img className="qr" src={qr} alt="Scan with the phone to pair" /> : <div className="spinner" />}
       <div className="t-title3">Connect Your Phone</div>
       <div className="code">{pair.code ?? '······'}</div>
-      <div className="muted">Scan the code with the phone’s camera, then prop it 15–25 cm above the board.</div>
+      <div className="muted">Scan the code with the phone’s camera, then prop it 20–30 cm above the board: closer than that, many phones can’t focus.</div>
       {pair.error && <div className="err-text">{pair.error}</div>}
     </div>
   )

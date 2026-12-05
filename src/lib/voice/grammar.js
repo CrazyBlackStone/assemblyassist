@@ -157,6 +157,10 @@ export function parseCommand(transcript, board, plan = null, current = null) {
   if (sw) return { type: 'torch', on: (sw[1] ?? sw[2] ?? sw[3]) === 'on' }
   if (/\b(too dark|can'?t see (it|anything)|more light)\b/.test(t)) return { type: 'torch', on: true }
 
+  // The camera's focus ("focus", "it's blurry", "auto focus"). Not "focus on C8": the 3D view.
+  if (/^(auto ?focus|(turn |switch )?auto ?focus on|focus by itself)( please)?$/.test(t)) return { type: 'focus', auto: true }
+  if (/^(re ?focus|focus|focus (the )?(camera|picture|phone|board)|focus it)( again)?( please)?$/.test(t) || /\b(blurry|out of focus|not in focus|can'?t focus|won'?t focus)\b/.test(t)) return { type: 'focus' }
+
   // Lining the camera up with the board.
   if (/\b(line up|re-?align|align|calibrate)\b/.test(t)) return { type: 'align' }
   if (/\bfind (the )?board\b/.test(t)) return { type: 'find-board' }

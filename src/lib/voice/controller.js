@@ -13,7 +13,8 @@ import * as Assistant from '../ai/tasks/assistant.js'
 import { placeCurrent, checkPart, confirmCheck, runReview } from '../verify/flow.js'
 import { startAlign, autoAlign, saveAlign, setAlignCorners } from '../verify/align.js'
 import { turnCorners } from '../geometry/board.js'
-import { getVideo, torchState, switchTorch } from '../camera.js'
+import { getVideo, torchState, switchTorch, focusState, focusCamera } from '../camera.js'
+import { focusOnBoard, focusTarget } from '../verify/focusing.js'
 import { sideWord } from './companion.js'
 import { personalityOn, onPlaced, headsUp, onSkipped, onUndone, onCheck, touch, spoke } from './personality.js'
 import { categoryOf } from '../plan/plan.js'
@@ -164,6 +165,20 @@ export function execute(cmd) {
       if (!torchState(source)?.supported) return source === 'phone' ? 'The phone’s browser won’t let me switch its flashlight, sorry. A desk lamp helps too.' : 'This camera has no flashlight I can switch.'
       switchTorch(source, cmd.on)
       return cmd.on ? 'Flashlight on.' : 'Flashlight off.'
+    }
+    case 'focus': {
+      const source = project.get()?.settings?.cameraSource
+      const f = focusState(source)
+      const own = f && !f.can.point && !f.can.auto
+      if (own) return source === 'phone' ? 'The phone focuses by itself, so I can’t move its focus. If it stays blurry, raise the phone a little, or try another lens on the phone.' : 'This camera focuses by itself. If it stays blurry, move it a little further from the board.'
+      if (cmd.auto) {
+        focusCamera(source, { mode: 'auto' })
+        return 'Auto focus on.'
+      }
+      focusOnBoard()
+      const { what } = focusTarget(p)
+      if (f && !f.can.point) return 'Focusing.'
+      return what === 'board' ? 'Focusing on the board.' : what ? `Focusing on ${sayRef(what)}.` : 'Focusing.'
     }
     case 'align':
       startAlign()

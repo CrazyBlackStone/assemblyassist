@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../lib/store.js'
 import { pairing, startGuest, stopGuest, sendToLaptop, replaceGuestVideo } from '../lib/pairing/pairing.js'
-import { createCropper, cleanCrop, sameCrop } from '../lib/crop.js'
+import { createCropper, cleanCrop, sameCrop, toWhole } from '../lib/crop.js'
 import { CropEditor } from '../components/CropEditor.jsx'
 import { createRecorder } from '../lib/voice/recorder.js'
 import { listen, canRecognize, speak, isSpeaking, unlockSpeech, chime } from '../lib/voice/speech.js'
@@ -9,10 +9,29 @@ import { pickHeard } from '../lib/voice/wake.js'
 import { usage } from '../state/logs.js'
 import { sttEngine } from '../lib/voice/stt.js'
 import { torchSupported, setTorch } from '../lib/torch.js'
+import { focusState, autoFocus, applyFocus, listLenses } from '../lib/focus.js'
+import { PhoneFocus } from '../components/Focus.jsx'
 import { Icon } from '../components/ui.jsx'
 
 // The page the QR code opens: this phone becomes the camera (and optionally the
 // microphone) over the board.
+
+const LENS_KEY = 'parvis-phone-lens' // the lens chosen on this phone: { id, label }
+const savedLens = () => {
+  try {
+    return JSON.parse(localStorage.getItem(LENS_KEY) ?? 'null')
+  } catch {
+    return null
+  }
+}
+const saveLens = (lens) => {
+  try {
+    localStorage.setItem(LENS_KEY, JSON.stringify(lens))
+  } catch {
+    /* private mode: chosen again next time */
+  }
+}
+const openCamera = (id) => navigator.mediaDevices.getUserMedia({ video: { ...(id ? { deviceId: { exact: id } } : { facingMode: { ideal: 'environment' } }), width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false })
 
 export function Phone({ code: initialCode }) {
   const pair = useStore(pairing)
@@ -30,6 +49,11 @@ export function Phone({ code: initialCode }) {
   const [shown, setShown] = useState(null) // what the laptop gets: the camera, or the crop of it
   const [crop, setCropState] = useState(null)
   const [editing, setEditing] = useState(false)
+  const [focus, setFocus] = useState(null) // src/lib/focus.js
+  const [lenses, setLenses] = useState([])
+  const [lens, setLens] = useState(null)
+  const [ring, setRing] = useState(null) // where the picture was tapped to focus
+  const lensesRef = useRef([])
   const videoRef = useRef(null)
   const streamRef = useRef(null)
   const cropper = useRef(null)
@@ -75,23 +99,98 @@ export function Phone({ code: initialCode }) {
     setCropState(c)
   }
 
+  // Focus: by itself where the camera allows it; on a spot (a tap here, or the laptop's Focus
+  // button); or at a set distance. A point is given in the picture as sent (cropped).
+  const doFocus = async (req, { tapped = false } = {}) => {
+    const track = streamRef.current?.getVideoTracks()[0]
+    const r = req?.mode === 'point' && req.at ? { ...req, at: toWhole(cropper.current?.crop() ?? null, req.at) } : req
+    const ok = await applyFocus(track, r)
+    setFocus({ ...focusState(track, ok ? req.mode : null), tapped: ok && tapped })
+    return ok
+  }
+
+  // Use a camera stream: preview, stream and stills all come from the same track, so stills
+  // match what the laptop sees.
+  const takeCamera = (s) => {
+    cropper.current?.stop()
+    streamRef.current = s
+    // The picture sent to the laptop and used for stills: the camera's, cropped when asked.
+    cropper.current = createCropper(s, {
+      onStream: (out) => {
+        setShown(out)
+        replaceGuestVideo(out.getVideoTracks()[0]).catch(() => {})
+      },
+    })
+    setShown(s)
+    setStream(s)
+    setCropState(null)
+    replaceGuestVideo(s.getVideoTracks()[0]).catch(() => {})
+    const track = s.getVideoTracks()[0]
+    setTorchState({ supported: torchSupported(track), on: false })
+    setLens(track.getSettings?.().deviceId ?? null)
+    setFocus(focusState(track))
+    // Some phones start with a fixed focus: ask for continuous auto focus where it's offered.
+    autoFocus(track).then((ok) => setFocus(focusState(track, ok ? 'auto' : null)))
+  }
+
+  // Another lens (some focus much closer than others). The laptop is told, since the board is
+  // now somewhere else in the picture: its crop and outline start again.
+  const switchLens = async (id) => {
+    if (!id || id === streamRef.current?.getVideoTracks()[0]?.getSettings?.().deviceId) return
+    const before = streamRef.current?.getVideoTracks()[0]?.getSettings?.().deviceId ?? null
+    streamRef.current?.getTracks().forEach((t) => t.stop()) // phones open one camera at a time
+    let s
+    try {
+      s = await openCamera(id)
+      saveLens({ id, label: lensesRef.current.find((l) => l.id === id)?.label ?? '' })
+    } catch (e) {
+      setError(`That lens didn’t open (${e.message || e.name}).`)
+      try {
+        s = await openCamera(before)
+      } catch (e2) {
+        setError(`The camera didn’t reopen (${e2.message || e2.name}). Reload the page.`)
+        return
+      }
+    }
+    takeCamera(s)
+    sendToLaptop({ type: 'lens-changed' })
+  }
+
+  const tapToFocus = (e) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    const at = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }
+    if (!focus?.can.point && !focus?.can.auto) return
+    setRing({ ...at, t: Date.now() })
+    doFocus(focus.can.point ? { mode: 'point', at } : { mode: 'auto' }, { tapped: true })
+  }
+  useEffect(() => {
+    if (!ring) return
+    const id = setTimeout(() => setRing(null), 1200)
+    return () => clearTimeout(id)
+  }, [ring])
+
   const start = async () => {
     setError(null)
     unlockSpeech() // inside the tap, so the phone may talk later
     try {
-      // Same track for preview, stream and stills, so stills match what the laptop sees.
-      const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false })
-      streamRef.current = s
-      // The picture sent to the laptop and used for stills: the camera's, cropped when asked.
-      cropper.current = createCropper(s, {
-        onStream: (out) => {
-          setShown(out)
-          replaceGuestVideo(out.getVideoTracks()[0]).catch(() => {})
-        },
+      const saved = savedLens()
+      let s
+      try {
+        s = await openCamera(saved?.id)
+      } catch (e) {
+        if (!saved?.id || e.name === 'NotAllowedError') throw e
+        s = await openCamera(null) // the saved lens is gone (or its id changed)
+      }
+      takeCamera(s)
+      // The lenses can be named once the camera is allowed. A lens chosen before whose id has
+      // changed is found again by its name.
+      listLenses().then(async (ls) => {
+        lensesRef.current = ls
+        setLenses(ls)
+        const now = s.getVideoTracks()[0]?.getSettings?.().deviceId
+        const again = saved?.label && ls.find((l) => l.label === saved.label)
+        if (again && again.id !== now) switchLens(again.id)
       })
-      setShown(s)
-      setStream(s)
-      setTorchState({ supported: torchSupported(s.getVideoTracks()[0]), on: false })
       try {
         wake.current = await navigator.wakeLock?.request('screen')
       } catch {
@@ -115,6 +214,8 @@ export function Phone({ code: initialCode }) {
           if (msg.type === 'crop') applyCrop(msg.crop)
           if (msg.type === 'say') say(msg.text, msg.rate ?? 1)
           if (msg.type === 'torch') switchTorch(msg.on)
+          if (msg.type === 'focus' && ['auto', 'point', 'manual'].includes(msg.mode)) doFocus({ mode: msg.mode, at: msg.at, distance: msg.distance })
+          if (msg.type === 'lens') switchLens(msg.id)
           if (msg.type === 'chime') chime()
           if (msg.type === 'voice-level') rec.current?.calibrate(msg.level)
           if (msg.type === 'awake') {
@@ -150,6 +251,10 @@ export function Phone({ code: initialCode }) {
   useEffect(() => {
     if (pair.status === 'paired') sendToLaptop({ type: 'torch-state', ...torch })
   }, [pair.status, torch])
+  // And what it can do with the focus, how it is focused, and which lenses there are.
+  useEffect(() => {
+    if (pair.status === 'paired' && focus) sendToLaptop({ type: 'focus-state', ...focus, lenses, lens })
+  }, [pair.status, focus, lenses, lens])
 
   // The AI voice's calls, sent to the laptop for its cost sheet.
   useEffect(() => {
@@ -230,7 +335,7 @@ export function Phone({ code: initialCode }) {
           <h1 className="t-large">Phone Camera</h1>
         </div>
         <p className="muted" style={{ margin: 0 }}>
-          Enter the code shown on the laptop, then prop the phone 15–25 cm above the board, camera down.
+          Enter the code shown on the laptop, then prop the phone 20–30 cm above the board, camera down. Closer than that, many phones can’t focus.
         </p>
         <input className="code-input" value={code} maxLength={6} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} aria-label="Pairing code" />
         <button className="btn primary xl" disabled={code.length !== 6} onClick={start}>
@@ -263,7 +368,11 @@ export function Phone({ code: initialCode }) {
         />
       ) : (
         <>
-          <video ref={videoRef} muted playsInline autoPlay />
+          <div className="phone-cam" onClick={tapToFocus}>
+            <video ref={videoRef} muted playsInline autoPlay />
+            {ring && <span key={ring.t} className="focus-ring" style={{ left: `${ring.x * 100}%`, top: `${ring.y * 100}%` }} />}
+          </div>
+          <PhoneFocus focus={focus} lenses={lenses} lens={lens} onFocus={doFocus} onLens={switchLens} />
           <button className={`btn ${crop ? 'on' : ''}`} onClick={() => setEditing(true)} aria-label="Crop the camera picture">
             <Icon name="crop" />
             {crop ? 'Cropped: Change' : 'Crop the Picture'}
@@ -312,3 +421,4 @@ export function Phone({ code: initialCode }) {
     </main>
   )
 }
+

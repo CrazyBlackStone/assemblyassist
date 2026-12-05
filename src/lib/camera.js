@@ -2,13 +2,14 @@ import { createStore } from './store.js'
 import { pairing, requestStill, sendToPhone } from './pairing/pairing.js'
 import { torchSupported, setTorch } from './torch.js'
 import { frameToCanvas } from './imaging/image.js'
-import { createCropper, cleanCrop } from './crop.js'
+import { createCropper, cleanCrop, toWhole } from './crop.js'
+import { focusState as readFocus, autoFocus, applyFocus } from './focus.js'
 
 // Which camera feeds the live view. In memory only: no frames are kept.
 // Stills are frames of the same video track (not ImageCapture photos), so their field
 // of view and aspect ratio match the live view the calibration taps were made on.
 
-export const camera = createStore({ key: null, storage: null, initial: { localStream: null, error: null, localTorch: null } })
+export const camera = createStore({ key: null, storage: null, initial: { localStream: null, error: null, localTorch: null, localFocus: null } })
 const setC = (patch) => camera.set((s) => ({ ...s, ...patch }))
 
 let videoEl = null
@@ -34,7 +35,11 @@ export async function openLocalCamera() {
     localRaw = stream
     localCropper = createCropper(stream, { onStream: (s) => setC({ localStream: s }) })
     localCropper.setCrop(localCrop)
-    setC({ localStream: localCropper.stream, error: null, localTorch: { supported: torchSupported(stream.getVideoTracks()[0]), on: false } })
+    const track = stream.getVideoTracks()[0]
+    setC({ localStream: localCropper.stream, error: null, localTorch: { supported: torchSupported(track), on: false } })
+    // Keep refocusing by itself where the camera allows it (some start with a fixed focus).
+    const auto = await autoFocus(track)
+    setC({ localFocus: readFocus(track, auto ? 'auto' : null) })
     return localCropper.stream
   } catch (e) {
     const msg = e.name === 'NotAllowedError' ? 'Camera permission was denied.' : `Camera: ${e.message}`
@@ -48,7 +53,7 @@ export function closeLocalCamera() {
   localCropper = null
   localRaw?.getTracks().forEach((t) => t.stop())
   localRaw = null
-  setC({ localStream: null, localTorch: null })
+  setC({ localStream: null, localTorch: null, localFocus: null })
 }
 
 /**
@@ -79,6 +84,30 @@ export async function switchTorch(source, on) {
   setC({ localTorch: { supported: torchSupported(track) || ok, on: ok && Boolean(on) } })
   return ok
 }
+
+/** The focus of the camera feeding the live view (src/lib/focus.js), or null while unknown. */
+export const focusState = (source) => (source === 'phone' ? pairing.get().phoneFocus : camera.get().localFocus)
+
+/**
+ * Focus the camera feeding the live view: { mode: 'auto' } | { mode: 'point', at } (at in the
+ * picture as shown, i.e. cropped) | { mode: 'manual', distance }. The phone answers with its
+ * new state. True when this device's camera did it (or the phone was asked).
+ */
+export async function focusCamera(source, req) {
+  if (source === 'phone') {
+    sendToPhone({ type: 'focus', ...req })
+    return Boolean(pairing.get().stream)
+  }
+  const track = localRaw?.getVideoTracks()[0]
+  // The camera knows its whole picture; the point was picked in the cropped one.
+  const r = req.mode === 'point' && req.at ? { ...req, at: toWhole(localCrop, req.at) } : req
+  const ok = await applyFocus(track, r)
+  setC({ localFocus: readFocus(track, ok ? req.mode : null) })
+  return ok
+}
+
+/** Use another of the phone's lenses (the phone answers with lens-changed). */
+export const chooseLens = (id) => sendToPhone({ type: 'lens', id })
 
 export const streamFor = (source) => (source === 'phone' ? pairing.get().stream : camera.get().localStream)
 

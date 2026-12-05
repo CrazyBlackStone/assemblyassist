@@ -10,7 +10,7 @@ import { handleClip, handleUtterance } from './lib/voice/controller.js'
 import { ensureDemo, regenerateIfStale } from './lib/projects/load.js'
 import { refreshCatalog } from './lib/ai/catalog.js'
 import { startAccountSync, freshest } from './lib/account/account.js'
-import { changeCrop } from './lib/verify/cropping.js'
+import { changeCrop, lensChanged } from './lib/verify/cropping.js'
 import { Workspace } from './screens/Workspace.jsx'
 import { Setup } from './screens/Setup.jsx'
 import { Build } from './screens/Build.jsx'
@@ -78,6 +78,7 @@ export default function App() {
       if (msg.type === 'transcript') handleUtterance(msg.text, null, opts)
       // The crop was chosen on the phone (it already sends the cropped picture).
       if (msg.type === 'crop-pick') changeCrop(msg.crop, { applied: true })
+      if (msg.type === 'lens-changed') lensChanged()
       // The phone's AI voice calls, so the cost sheet stays complete.
       if (msg.type === 'usage' && msg.call?.task === 'tts') {
         const { id: _id, ...call } = msg.call
