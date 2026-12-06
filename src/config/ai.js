@@ -107,12 +107,19 @@ export const TASKS = {
 }
 
 /**
- * Speech to text, through OpenRouter. Benchmarked on 24 spoken build commands, scored by whether
- * the app's command parser reads the transcript like the original: gemini-3.5-flash-lite 23/24
- * at ~0.8 s (its miss was harmless: "go to U2" -> "go to YouTube", not a command);
- * qwen3.8-omni-flash 24/24 at ~1.8 s is the more accurate, slower alternative.
- * The first entry whose provider has a key is used; with none, the browser's recognizer is the fallback.
- *  - 'transcriptions': OpenAI-compatible /audio/transcriptions (OpenAI, Groq, ...)
+ * Speech to text, through OpenRouter. Benchmarked on 142 spoken clips (build commands in six
+ * voices, quiet ones in a noisy room, commands with someone else talking over them, other
+ * people's chatter, and desk noise: clinks, coughs, thumps, hum), scored by what the app did
+ * with each transcript (wake word, then command):
+ *   x-ai/grok-stt-2.0              138/142  ~0.35 s  ~$0.10 per hour of speech
+ *   google/gemini-3.5-transcribe   136/142  ~1.2 s
+ *   openai/gpt-transcribe          131/142  ~0.65 s
+ *   google/gemini-3.5-flash-lite   114/142  ~0.95 s  (a chat model told to transcribe)
+ * None of them turned noise or other people's talk into a command.
+ * The engines are tried in order, skipping those whose provider has no key; with none, the
+ * browser's recognizer is the fallback.
+ *  - 'openrouter-stt': OpenRouter's dedicated /audio/transcriptions (JSON, keyterms)
+ *  - 'transcriptions': OpenAI-compatible /audio/transcriptions with a form upload (OpenAI, Groq, ...)
  *  - 'chat-audio': a chat model that accepts audio input, via OpenRouter
  */
 export const STT = {
@@ -121,6 +128,8 @@ export const STT = {
   timeoutMs: 15000,
   engines: [
     { provider: 'openai', kind: 'transcriptions', model: 'gpt-4o-mini-transcribe', pricePerMinute: 0.003 },
+    { provider: 'openrouter', kind: 'openrouter-stt', model: 'x-ai/grok-stt-2.0', timeoutMs: 6000 },
+    { provider: 'openrouter', kind: 'openrouter-stt', model: 'google/gemini-3.5-transcribe', timeoutMs: 6000 },
     { provider: 'openrouter', kind: 'chat-audio', model: 'google/gemini-3.5-flash-lite' },
   ],
 }

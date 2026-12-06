@@ -3,7 +3,7 @@ import { addressed, gate, pickHeard } from '../src/lib/voice/wake.js'
 import { nearEnough, normalise } from '../src/lib/voice/recorder.js'
 
 describe('wake word', () => {
-  const known = (t) => /^(next|skip|where is c8\??)$/i.test(t)
+  const known = (t) => /^(next|skip|where is c8)[.?!]*$/i.test(t)
   it('hears its name at the start, however speech-to-text spells it', () => {
     for (const t of ['Parvis, next', 'Hey Parvis next', 'Parvez next', 'Purvis next', 'Par vis, next', 'OK Parvis, next', 'parvis. next'])
       expect(addressed(t)).toEqual({ addressed: true, rest: 'Next', sure: true })
@@ -24,6 +24,24 @@ describe('wake word', () => {
     expect(gate('Jarvis, can you pass the flux', { known }).act).toBe('ignore')
     expect(gate('Jarvis', { known }).act).toBe('ignore')
     expect(gate('we flew to Paris', { known }).act).toBe('ignore')
+  })
+  it('hears the name at the start of a later sentence, after someone else’s chatter', () => {
+    // Speech-to-text writes the neighbour's words down too.
+    expect(gate('I think we should order lunch soon. Parvis, next. What do you want?', { known })).toEqual({ act: 'command', text: 'Next.' })
+    expect(gate('Can you pass me the flask? Parvis next', { known })).toEqual({ act: 'command', text: 'Next' })
+    expect(gate('What do you want? Parvis, skip', { known })).toEqual({ act: 'command', text: 'Skip' })
+    // Not in the middle of someone's sentence.
+    expect(gate('I think we should order more Parvis, where is R5? What do you want?', { known }).act).toBe('ignore')
+    expect(gate('My sister just got back from Paris, next week she goes to Rome.', { known }).act).toBe('ignore')
+    // A command followed by chatter keeps just the command; a question keeps everything.
+    expect(gate('Parvis, next. What do you want?', { known })).toEqual({ act: 'command', text: 'Next.' })
+    expect(gate('Parvis, I can’t find it. Where is it?', { known })).toEqual({ act: 'command', text: 'I can’t find it. Where is it?' })
+  })
+  it('takes “Harvest” (a common mishearing) as the name before a command only', () => {
+    expect(gate('Harvest next.', { known })).toEqual({ act: 'command', text: 'Next.' })
+    expect(gate('Harvest, where is C8?', { known })).toEqual({ act: 'command', text: 'Where is C8?' })
+    expect(gate('Harvest season is early this year', { known }).act).toBe('ignore')
+    expect(gate('The harvest is in. Next we need rain.', { known }).act).toBe('ignore')
   })
   it('a bare name opens a short window for the next thing said', () => {
     expect(gate('Parvis')).toEqual({ act: 'wake' })

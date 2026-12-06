@@ -3,8 +3,11 @@
 //
 // Push-to-talk: begin() / end() mark a clip.
 // Hands-free: an energy detector with an adaptive noise floor (the room is loud) starts a
-// clip when speech rises above the floor and ends it after a short silence. 0.4 s of audio
-// before the trigger is kept so first syllables are not cut off.
+// clip when sound stays well above the floor for a quarter of a second and ends it after a
+// short silence. 0.4 s of audio before the trigger is kept so first syllables are not cut off.
+// A clip goes on to speech-to-text only if it has at least half a second of sound in it:
+// tool clinks, a tap on the desk or a cough are shorter, and sent anyway they could come back
+// from the model as words.
 //
 // Background voices: the microphone runs without automatic gain, so a voice across the room
 // stays much quieter than the user's (and voice isolation is asked for where the browser has
@@ -20,6 +23,10 @@ const PREROLL_S = 0.4
 const HANG_S = 0.7
 const MAX_S = 10
 const MIN_S = 0.35
+const START_S = 0.25 // sound for this long starts a hands-free clip
+const VOICED_S = 0.5 // a hands-free clip needs this much sound in it ("Parvis, next" has ~0.7 s)
+const RISE = 3.2 // sound is this many times louder than the room's noise floor
+const MIN_RMS = 0.01
 const NEAR_DB = 10
 const PROBE_EVERY = 3
 
@@ -28,6 +35,9 @@ const median = (xs) => {
   const a = [...xs].sort((x, y) => x - y)
   return a.length ? a[Math.floor(a.length / 2)] : null
 }
+
+/** Is a hands-free clip long enough, with enough sound in it, to be speech? */
+export const speechLike = (seconds, voiced) => seconds >= MIN_S && voiced >= VOICED_S
 
 /**
  * Should a hands-free clip at `level` dB go on to transcription? `heard` is the loudness of
@@ -105,6 +115,7 @@ export function createRecorder({ onClip, onLevel, onError, onDrop }) {
   let quietFor = 0
   let clipLen = 0
   let frames = [] // loudness of each block in the clip
+  let voiced = 0 // seconds of sound in the clip
   const heard = [] // loudness (dB) of the user's recent commands
   let dropped = 0
 
@@ -124,7 +135,10 @@ export function createRecorder({ onClip, onLevel, onError, onDrop }) {
     const sorted = frames.sort((a, b) => a - b)
     const level = sorted.length ? Math.round(db(sorted[Math.floor(sorted.length * 0.8)]) * 10) / 10 : null
     frames = []
+    const sound = voiced
+    voiced = 0
     if (seconds < MIN_S) return
+    if (mode === 'handsfree' && !speechLike(seconds, sound)) return
     if (mode === 'handsfree' && !nearEnough(level, heard, dropped)) {
       dropped++
       onDrop?.(level)
@@ -142,13 +156,14 @@ export function createRecorder({ onClip, onLevel, onError, onDrop }) {
     const rms = Math.sqrt(sum / data.length)
     const muted = isSpeaking() // don't transcribe the app's own voice
     if (!recording) floor = floor * 0.97 + Math.min(rms, floor * 3) * 0.03
-    const speech = !muted && rms > Math.max(0.008, floor * 2.8)
+    const speech = !muted && rms > Math.max(MIN_RMS, floor * RISE)
     onLevel?.(Math.min(1, rms * 8), recording)
 
     if (recording) {
       chunks.push(data)
       frames.push(rms)
       clipLen += dt
+      if (speech) voiced += dt
     } else {
       preroll.push(data)
       prerollLen += dt
@@ -161,11 +176,12 @@ export function createRecorder({ onClip, onLevel, onError, onDrop }) {
     }
     if (!recording) {
       loudFor = speech ? loudFor + dt : 0
-      if (loudFor > 0.12) {
+      if (loudFor >= START_S) {
         recording = true
         chunks = [...preroll]
         frames = []
         clipLen = prerollLen
+        voiced = loudFor
         quietFor = 0
       }
     } else {
@@ -202,6 +218,7 @@ export function createRecorder({ onClip, onLevel, onError, onDrop }) {
       recording = true
       chunks = [...preroll]
       frames = []
+      voiced = 0
       clipLen = prerollLen
     },
     /** A clip at this loudness was a command for Parvis: that's how loud the user is. */

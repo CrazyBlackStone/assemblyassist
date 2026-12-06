@@ -135,9 +135,14 @@ const PART_TYPES = [
  *  types: placed, skip, back, jump, move-next, category-next, where, where-value, value,
  *         check, confirm, problem, review, repeat, help, unknown
  */
+// How speech-to-text sometimes writes the one-word commands ("Parvis, Nest"). Only for a
+// command said on its own, after the name.
+const SOUNDALIKE = { nest: 'next', necks: 'next', nex: 'next', dunn: 'done', dun: 'done', dunne: 'done', skips: 'skip', skit: 'skip', sketch: 'skip', bask: 'back', bak: 'back', bath: 'back', bass: 'back' }
+
 export function parseCommand(transcript, board, plan = null, current = null) {
-  const t = String(transcript ?? '').toLowerCase().replace(/[.!?,]/g, ' ').replace(/\s+/g, ' ').trim()
+  let t = String(transcript ?? '').toLowerCase().replace(/[.!?,]/g, ' ').replace(/\s+/g, ' ').trim()
   if (!t) return { type: 'unknown' }
+  if (SOUNDALIKE[t]) t = SOUNDALIKE[t]
   const refs = board ? Object.keys(board.parts) : []
   const ref = board ? findRef(t, refs) : null
   const words = t.split(' ')
@@ -216,9 +221,12 @@ export function parseCommand(transcript, board, plan = null, current = null) {
       if (refs.length) return { type: 'move-next', refs, label: type[0] }
     }
   }
-  if (ref && has(t, 'next', 'after this', 'then')) return { type: 'move-next', refs: [ref] }
-  if (ref && has(t, 'go', 'jump', 'show', 'open', 'now', 'switch')) return { type: 'jump', ref }
-  if (has(t, 'next', 'done', 'placed', 'finished', 'ok', 'okay') && words.every((w) => FILLER.has(w))) return { type: 'placed' }
+  // A question about a part ("which way does D2 go?") is for the language model, not a jump.
+  const question = /^(which|what|how|why|does|do|is|are|should|can|could|will|would)\b/.test(t)
+  if (ref && !question && has(t, 'next', 'after this', 'then')) return { type: 'move-next', refs: [ref] }
+  if (ref && !question && has(t, 'go', 'jump', 'show', 'open', 'now', 'switch')) return { type: 'jump', ref }
+  // Not "okay" on its own: people say it all the time without meaning "placed".
+  if (has(t, 'next', 'done', 'placed', 'finished') && words.every((w) => FILLER.has(w))) return { type: 'placed' }
   if (ref && words.length <= 3) return { type: 'jump', ref }
   return { type: 'unknown' }
 }

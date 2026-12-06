@@ -43,6 +43,27 @@ Check after deploying:
 curl -s https://77-112-195-185.sslip.io/ai/usage | head -c 400
 ```
 
+## Speech to text (`/ai/openrouter/audio/transcriptions`)
+
+The app transcribes speech with OpenRouter's dedicated speech-to-text models (Grok STT 2.0,
+then Gemini 3.5 Transcribe). The key proxy must pass this route through like
+`/chat/completions`:
+
+- `POST /ai/openrouter/audio/transcriptions` → `https://openrouter.ai/api/v1/audio/transcriptions`,
+  with the key added. The body is JSON (`{ model, input_audio: { data, format: 'wav' }, language,
+  temperature, keyterms }`), the audio base64 encoded: a command clip is about 100–300 KB, and the
+  longest clip (holding the mic) is 20 s, about 850 KB, so allow bodies up to 2 MB.
+- The answer is `{ text, usage: { seconds, cost } }`. `usage.record(requestJson, upstreamText)`
+  counts it as it is (the model comes from the request, the cost from `usage.cost`).
+
+Until the route is there, the proxy answers 404 and the app uses the chat model instead,
+asking again every 10 minutes. Check after deploying (a 400 about the audio means the route
+works; 404 means it doesn't):
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://77-112-195-185.sslip.io/ai/openrouter/audio/transcriptions -H 'Content-Type: application/json' -H 'Origin: https://crazyblackstone.github.io' -d '{"model":"x-ai/grok-stt-2.0"}'
+```
+
 ## Accounts (`accounts.mjs`)
 
 Each user's boards, kept on the server so they can open them from any computer or phone. A

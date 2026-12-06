@@ -37,7 +37,8 @@ export function autoPick(models = catalog.get().models) {
   if (!models.length) return {}
   const wanted = [
     ...Object.entries(TASKS).filter(([, t]) => t.provider === 'openrouter').map(([k, t]) => [k, t.model, t.needs]),
-    ...STT.engines.filter((e) => e.provider === 'openrouter').map((e) => ['stt', e.model, 'audio']),
+    // Dedicated speech-to-text models aren't in the chat model list: only the chat one is checked.
+    ...STT.engines.filter((e) => e.provider === 'openrouter' && e.kind === 'chat-audio').map((e) => ['stt', e.model, 'audio']),
   ]
   const overrides = {}
   for (const [key, model, needs] of wanted) {

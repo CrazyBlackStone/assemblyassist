@@ -12,6 +12,8 @@ export const canSpeak = () => typeof window !== 'undefined' && 'speechSynthesis'
  * onResult({ transcript, alternatives, isFinal, confidence })
  * Returns { stop() }.
  */
+const REPEAT_MS = 3000
+
 export function listen({ continuous = false, onResult, onState, onError }) {
   if (!Recognition) {
     onError?.('Speech recognition is not supported in this browser. Use Chrome or Edge, or the buttons.')
@@ -19,18 +21,34 @@ export function listen({ continuous = false, onResult, onState, onError }) {
   }
   let stopped = false
   let rec = null
+  let last = { text: '', at: 0 } // the last final result passed on
 
   const start = () => {
+    const done = new Set() // final results of this session already passed on
     rec = new Recognition()
     rec.lang = 'en-US'
     rec.interimResults = true
     rec.maxAlternatives = 3
     rec.continuous = continuous
     rec.onstart = () => onState?.('listening')
+    // Chrome (on Android especially) can report the same final result more than once, in
+    // later events or again after restarting: each is passed on once, and the same words again
+    // within a few seconds are dropped, so one "Parvis, next" can't become two.
     rec.onresult = (e) => {
-      const r = e.results[e.results.length - 1]
-      const alternatives = Array.from(r).map((a) => a.transcript.trim())
-      onResult({ transcript: alternatives[0], alternatives, isFinal: r.isFinal, confidence: r[0].confidence })
+      for (let i = e.resultIndex ?? 0; i < e.results.length; i++) {
+        const r = e.results[i]
+        const alternatives = Array.from(r).map((a) => a.transcript.trim())
+        if (!r.isFinal) {
+          if (i === e.results.length - 1) onResult({ transcript: alternatives[0], alternatives, isFinal: false, confidence: r[0].confidence })
+          continue
+        }
+        if (done.has(i)) continue
+        done.add(i)
+        const text = alternatives[0].toLowerCase()
+        if (text && text === last.text && Date.now() - last.at < REPEAT_MS) continue
+        last = { text, at: Date.now() }
+        onResult({ transcript: alternatives[0], alternatives, isFinal: true, confidence: r[0].confidence })
+      }
     }
     rec.onerror = (e) => {
       if (e.error === 'no-speech' || e.error === 'aborted') return

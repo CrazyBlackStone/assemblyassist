@@ -241,6 +241,18 @@ export function runCommand(cmd) {
   return say
 }
 
+// A step said again within a few seconds ("next", "next") is taken once: an echo, a clip
+// heard twice, or both microphones hearing it, not two parts placed that fast.
+const REPEAT_MS = 4000
+const STEPS = ['placed', 'skip', 'back']
+let lastStep = { type: null, at: 0 }
+export function repeatedStep(type, now = Date.now()) {
+  if (!STEPS.includes(type)) return false
+  const again = lastStep.type === type && now - lastStep.at < REPEAT_MS
+  lastStep = { type, at: again ? lastStep.at : now }
+  return again
+}
+
 // When the window opened by "Parvis" closes, the phone's listening light goes off too.
 let awakeTimer = null
 function setAwake(on) {
@@ -291,6 +303,9 @@ export async function handleUtterance(text, heardMeta = null, opts = {}) {
   touch()
   if (!p?.board) return reply('Open a project first.')
   const cmd = parseCommand(utterance, p.board, p.plan, p.current)
+  if ((opts.spoken || opts.handsFree) && repeatedStep(cmd.type)) {
+    return setV({ busy: null, ignored: voice.get().ignored + 1, say: `Heard “${utterance}” again straight away, so I took it once. Say it again in a moment if you meant it.`, sayMeta: null, sources: [] })
+  }
   if (cmd.type !== 'unknown') return reply(execute(cmd))
 
   // Not a simple command: ask the language model to map it to an action or answer it.
@@ -314,7 +329,8 @@ export async function handleUtterance(text, heardMeta = null, opts = {}) {
     category_next: { type: 'category-next', categoryId: d.categoryId },
     where: { type: 'where', ref: d.ref },
   }
-  const said = map[d.action] ? execute(map[d.action]) : null
+  const twice = map[d.action] && (opts.spoken || opts.handsFree) && repeatedStep(map[d.action].type)
+  const said = map[d.action] && !twice ? execute(map[d.action]) : null
   const say = d.say || said || 'Okay.'
   setV({ say, sayMeta: r.meta, sayFrom: { utterance, data: d }, sources: d.sources, busy: null, proactive: false })
   spoke(null)

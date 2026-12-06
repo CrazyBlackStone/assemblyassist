@@ -27,6 +27,12 @@ describe('global cost (server)', () => {
     expect(s.key).toEqual({ total: 12.5, today: null, week: null, month: 3, limit: 50, remaining: 37.5 })
     expect(JSON.stringify(s)).not.toMatch(/sk-or/)
   })
+  it('counts a speech-to-text answer under the model asked for', async () => {
+    const u = createUsage({ file: null, apiKey: null, now: () => new Date('2026-12-06T10:00:00Z') })
+    await u.record({ model: 'x-ai/grok-stt-2.0' }, '{"text":"Parvis, next.","usage":{"seconds":2.2,"cost":0.00006}}')
+    const s = await u.summary()
+    expect(s.byModel[0]).toMatchObject({ model: 'x-ai/grok-stt-2.0', calls: 1, cost: 0.00006, unknown: 0 })
+  })
   it('serves GET with CORS and refuses other methods', async () => {
     const u = createUsage({ file: null, apiKey: null })
     const res = (sink) => ({ writeHead: (code, head) => Object.assign(sink, { code, head }), end: (body) => (sink.body = body) })
