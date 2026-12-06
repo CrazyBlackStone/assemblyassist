@@ -1,29 +1,35 @@
-// Hands-free listens for its name, like "Hey Siri": speech counts only when it starts with
-// "Parvis" ("Parvis, next", "Hey Parvis, where is C8") or ends with it ("next, Parvis").
-// "Parvis" on its own opens a short window for one command. Everything else (people talking
-// nearby, the radio, thinking aloud) is ignored. Push-to-talk needs no name.
+// Spoken commands count only when they start with "Parvis" ("Parvis, next", "Hey Parvis,
+// where is C8"), like "Hey Siri", whether hands-free or holding the mic. Everything else
+// (people talking nearby, the radio, thinking aloud) is ignored. "Parvis" on its own opens a
+// short window for the next thing said. Tapped and typed commands need no name.
 
-export const WAKE_WINDOW_MS = 8000
+export const WAKE_WINDOW_MS = 5000
 
-// How speech-to-text spells the name: Parvis, Parvez, Purvis, Pervis, Par vis, Parvus,
-// Jarvis, Paris (the browser recognizer's favourite)...
-const NAME = String.raw`(?:p[aeu]r+[\s-]?v[aeiouy]+[sz]+|parvi|par\s?fis|pavis|jarvis|harvis|marvis|paris)`
+// How speech-to-text spells the name: Parvis, Parvez, Purvis, Pervis, Par vis, Parvus...
+const NAME = String.raw`(?:p[aeu]r+[\s-]?v[aeiouy]+[sz]+|parvi)`
+// Real words and names it is sometimes heard as (the browser recognizer's favourite is
+// "Paris"). Someone else saying these is likely, so they count only before a known command.
+const LOOKALIKE = String.raw`(?:paris|jarvis|harvis|marvis|pavis|par\s?fis)`
 const FILLER = String.raw`(?:(?:hey|hi|ok|okay|oh|yo|um|uh|so)[\s,.!?-]+)*`
 const START = new RegExp(String.raw`^\s*${FILLER}${NAME}\b[\s,.!?:;-]*`, 'i')
-const END = new RegExp(String.raw`[\s,.!?-]+(?:hey\s+)?${NAME}[\s.!?]*$`, 'i')
+const START_LIKE = new RegExp(String.raw`^\s*${FILLER}${LOOKALIKE}\b[\s,.!?:;-]*`, 'i')
 const ONLY = new RegExp(String.raw`^\s*${FILLER}${NAME}[\s.!?]*$`, 'i')
 
 /**
- * Is this addressed to Parvis? Returns { addressed, rest } where rest is the command without
- * the name ("" when only the name was said).
+ * Is this addressed to Parvis? Returns { addressed, rest, sure } where rest is the command
+ * without the name ("" when only the name was said) and `sure` is false when the name was
+ * heard as a look-alike word ("Paris, next").
  */
 export function addressed(text) {
   const t = String(text ?? '').trim()
-  if (!t) return { addressed: false, rest: '' }
-  if (ONLY.test(t)) return { addressed: true, rest: '' }
-  if (START.test(t)) return { addressed: true, rest: tidy(t.replace(START, '')) }
-  if (END.test(t)) return { addressed: true, rest: tidy(t.replace(END, '')) }
-  return { addressed: false, rest: t }
+  if (!t) return { addressed: false, rest: '', sure: false }
+  if (ONLY.test(t)) return { addressed: true, rest: '', sure: true }
+  if (START.test(t)) return { addressed: true, rest: tidy(t.replace(START, '')), sure: true }
+  if (START_LIKE.test(t)) {
+    const rest = tidy(t.replace(START_LIKE, ''))
+    if (rest) return { addressed: true, rest, sure: false }
+  }
+  return { addressed: false, rest: t, sure: false }
 }
 
 const tidy = (s) =>
@@ -33,13 +39,16 @@ const tidy = (s) =>
     .replace(/^\w/, (c) => c.toUpperCase())
 
 /**
- * The hands-free gate. `awakeUntil` is when the window opened by a bare "Parvis" closes.
+ * The gate for anything spoken. `awakeUntil` is when the window opened by a bare "Parvis"
+ * closes; `known(text)` says whether the text is one of the app's own commands (a look-alike
+ * name counts only before one of those, not before a question for the AI).
  * Returns { act: 'command', text } | { act: 'wake' } | { act: 'ignore' }.
  */
-export function gate(text, { now = Date.now(), awakeUntil = 0 } = {}) {
+export function gate(text, { now = Date.now(), awakeUntil = 0, known = () => false } = {}) {
   const a = addressed(text)
-  if (a.addressed) return a.rest ? { act: 'command', text: a.rest } : { act: 'wake' }
-  if (now < awakeUntil && a.rest) return { act: 'command', text: a.rest }
+  if (a.addressed && a.sure) return a.rest ? { act: 'command', text: a.rest } : { act: 'wake' }
+  if (a.addressed && known(a.rest)) return { act: 'command', text: a.rest }
+  if (now < awakeUntil && !a.addressed && a.rest) return { act: 'command', text: a.rest }
   return { act: 'ignore' }
 }
 
@@ -51,5 +60,6 @@ const MIN_CONFIDENCE = 0.4
 export function pickHeard({ transcript, alternatives = [], confidence }) {
   if (typeof confidence === 'number' && confidence > 0 && confidence < MIN_CONFIDENCE) return null
   const all = [transcript, ...alternatives].filter(Boolean)
-  return all.find((t) => addressed(t).addressed) ?? transcript ?? null
+  const heard = all.map((t) => [t, addressed(t)])
+  return (heard.find(([, a]) => a.addressed && a.sure) ?? heard.find(([, a]) => a.addressed))?.[0] ?? transcript ?? null
 }

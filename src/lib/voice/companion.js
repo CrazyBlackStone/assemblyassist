@@ -25,7 +25,7 @@ export function milestone(p) {
   return ''
 }
 
-export const GREETING = `Hi, I’m ${NAME}. I’ll walk you through each part. Say “next” when one’s placed, or just ask me something.`
+export const GREETING = `Hi, I’m ${NAME}. I’ll walk you through each part. Start with my name: say “${NAME}, next” when one’s placed, or “${NAME},” and ask me something.`
 
 /** What a side is called out loud. */
 export const sideWord = (side) => (side === 'bottom' ? 'back' : 'front')

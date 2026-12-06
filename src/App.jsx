@@ -73,7 +73,7 @@ export default function App() {
     configurePhone({ mic: p.settings.micSource, voice: voiceOut, crop: JSON.parse(phoneCrop) })
     return onPhoneMessage((msg) => {
       // Hands-free speech from the phone must name Parvis, like the laptop's own.
-      const opts = { handsFree: Boolean(msg.handsFree), level: typeof msg.level === 'number' ? msg.level : null, from: 'phone' }
+      const opts = { spoken: true, handsFree: Boolean(msg.handsFree), level: typeof msg.level === 'number' ? msg.level : null, from: 'phone' }
       if (msg.type === 'audio') handleClip(new Blob([msg.data], { type: 'audio/wav' }), msg.seconds ?? 2, opts)
       if (msg.type === 'transcript') handleUtterance(msg.text, null, opts)
       // The crop was chosen on the phone (it already sends the cropped picture).

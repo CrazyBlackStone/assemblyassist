@@ -414,7 +414,7 @@ export function Phone({ code: initialCode }) {
           <button className={`btn ${handsFree ? 'on' : ''}`} onClick={() => setHandsFree(!handsFree)}>
             {handsFree ? (awake ? 'Listening…' : 'Say “Parvis”') : 'Hands-Free'}
           </button>
-          {handsFree && <p className="faint t-footnote" style={{ textAlign: 'center', margin: 0 }}>Start with “Parvis”: “Parvis, next”. Other talk is ignored.</p>}
+          <p className="faint t-footnote" style={{ textAlign: 'center', margin: 0 }}>Start with “Parvis”: “Parvis, next”. Anything else is ignored, so other people’s voices don’t count.</p>
         </>
       )}
       {error && <p className="err-text">{error}</p>}

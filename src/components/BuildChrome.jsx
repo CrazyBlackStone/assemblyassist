@@ -137,7 +137,7 @@ export function VoiceBar({ project }) {
             </>
           ) : (
             <span className="faint">
-              {v.handsFree && v.awakeUntil ? 'Listening…' : v.handsFree ? `Start with “${NAME}”: “${NAME}, next”` : v.say || !cat ? `Hold the mic or press T and talk to ${NAME}` : cat.name}
+              {v.awakeUntil ? 'Listening…' : v.handsFree ? `Start with “${NAME}”: “${NAME}, next”` : v.say || !cat ? `Hold the mic or press T: “${NAME}, next”` : cat.name}
             </span>
           )}
         </div>
@@ -165,7 +165,7 @@ export function VoiceBar({ project }) {
         </div>
         {chips.length > 0 && (
           <div className="vsuggest">
-            <span className="faint">Try saying</span>
+            <span className="faint">Say “{NAME},” then</span>
             {chips.map((c) => (
               <button key={c} className="saychip" onClick={() => say(c)} title="Tap to say it">
                 “{c}”
@@ -180,7 +180,7 @@ export function VoiceBar({ project }) {
           className={`btn sm ${v.handsFree ? 'on' : ''}`}
           onClick={() => setHandsFree(!v.handsFree)}
           aria-pressed={v.handsFree}
-          title={`Listen without holding the button: start with “${NAME}”, like “${NAME}, next”. Other talk is ignored.`}
+          title={`Listen without holding the button. Start with “${NAME}”, like “${NAME}, next”: anything else is ignored.`}
         >
           {v.handsFree ? (v.awakeUntil ? 'Listening…' : `Say “${NAME}”`) : 'Hands-Free'}
         </button>
@@ -207,7 +207,7 @@ function Phrasebook({ project, onSay }) {
         <div className="card-row">
           <div>
             <h2 className="t-title2" style={{ margin: 0 }}>Things you can say</h2>
-            <div className="muted t-subhead">Hold the mic (or press T) and talk. With Hands-Free on, start with “{NAME}”: “{NAME}, next”, or say “{NAME}”, wait for the chime, then the command. Tap any of these to try it.</div>
+            <div className="muted t-subhead">Start everything you say with “{NAME}”: “{NAME}, next”. Without the name it’s ignored, so other people talking nearby never count. Or say “{NAME}”, wait for the chime, then the command. Hold the mic (or press T) to talk, or turn on Hands-Free. Tap any of these to try it.</div>
           </div>
           <span className="spacer" />
           <button className="btn sm" onClick={() => setUi({ phrasebook: false })}>

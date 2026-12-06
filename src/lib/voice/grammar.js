@@ -223,4 +223,4 @@ export function parseCommand(transcript, board, plan = null, current = null) {
   return { type: 'unknown' }
 }
 
-export const HELP_TEXT = 'Try next, skip, back, C8 next, capacitors next, where is C8, zoom in, show the back, check, line up the board, or just ask me how to do something. I’ve put the full list on screen.'
+export const HELP_TEXT = 'Start with my name, then the command: Parvis, next. Parvis, skip. Parvis, where is C8. Parvis, check. Or Parvis, and ask me how to do something. I’ve put the full list on screen.'

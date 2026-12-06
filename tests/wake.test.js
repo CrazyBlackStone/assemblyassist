@@ -3,24 +3,37 @@ import { addressed, gate, pickHeard } from '../src/lib/voice/wake.js'
 import { nearEnough, normalise } from '../src/lib/voice/recorder.js'
 
 describe('wake word', () => {
-  it('hears its name at the start or the end, however it is spelled', () => {
-    for (const t of ['Parvis, next', 'Hey Parvis next', 'Parvez next', 'Purvis next', 'Par vis, next', 'Jarvis next', 'Paris, next', 'OK Parvis, next', 'next, Parvis', 'Next Parvis.'])
-      expect(addressed(t)).toEqual({ addressed: true, rest: 'Next' })
+  const known = (t) => /^(next|skip|where is c8\??)$/i.test(t)
+  it('hears its name at the start, however speech-to-text spells it', () => {
+    for (const t of ['Parvis, next', 'Hey Parvis next', 'Parvez next', 'Purvis next', 'Par vis, next', 'OK Parvis, next', 'parvis. next'])
+      expect(addressed(t)).toEqual({ addressed: true, rest: 'Next', sure: true })
     expect(addressed('Hey Parvis, where is C8?').rest).toBe('Where is C8?')
-    expect(addressed('Parvis.')).toEqual({ addressed: true, rest: '' })
+    expect(addressed('Parvis.')).toEqual({ addressed: true, rest: '', sure: true })
   })
-  it('ignores talk that is not for it', () => {
-    for (const t of ['next', 'I said next week', 'Travis, pass the solder', 'parse this file', 'the parvises are here']) expect(addressed(t).addressed).toBe(false)
+  it('only takes commands that start with the name', () => {
+    for (const t of ['next', 'I said next week', 'next, Parvis', 'Next Parvis.', 'can you ask Parvis to skip', 'Travis, pass the solder', 'parse this file', 'the parvises are here']) expect(gate(t, { known }).act).toBe('ignore')
+    expect(gate('Parvis, skip', { known })).toEqual({ act: 'command', text: 'Skip' })
+    // Anything after the real name goes on (to the assistant if it isn't a command).
+    expect(gate('Parvis, how do I solder this?', { known })).toEqual({ act: 'command', text: 'How do I solder this?' })
   })
-  it('a bare name opens a window for one command', () => {
+  it('takes look-alike words ("Paris", "Jarvis") as the name only before one of its commands', () => {
+    expect(addressed('Paris, next')).toEqual({ addressed: true, rest: 'Next', sure: false })
+    expect(gate('Paris, next', { known })).toEqual({ act: 'command', text: 'Next' })
+    expect(gate('Jarvis next', { known })).toEqual({ act: 'command', text: 'Next' })
+    expect(gate('Paris is lovely in spring', { known }).act).toBe('ignore')
+    expect(gate('Jarvis, can you pass the flux', { known }).act).toBe('ignore')
+    expect(gate('Jarvis', { known }).act).toBe('ignore')
+    expect(gate('we flew to Paris', { known }).act).toBe('ignore')
+  })
+  it('a bare name opens a short window for the next thing said', () => {
     expect(gate('Parvis')).toEqual({ act: 'wake' })
     expect(gate('next')).toEqual({ act: 'ignore' })
     expect(gate('next', { now: 1000, awakeUntil: 5000 })).toEqual({ act: 'command', text: 'next' })
     expect(gate('next', { now: 6000, awakeUntil: 5000 })).toEqual({ act: 'ignore' })
-    expect(gate('Parvis, skip')).toEqual({ act: 'command', text: 'Skip' })
   })
   it('picks the alternative that names Parvis, and drops distant (low-confidence) voices', () => {
-    expect(pickHeard({ transcript: 'Paris next', alternatives: ['Paris next', 'Parvis next'], confidence: 0.8 })).toBe('Paris next')
+    expect(pickHeard({ transcript: 'Paris next', alternatives: ['Paris next', 'Parvis next'], confidence: 0.8 })).toBe('Parvis next')
+    expect(pickHeard({ transcript: 'Paris next', alternatives: ['Paris next'], confidence: 0.8 })).toBe('Paris next')
     expect(pickHeard({ transcript: 'carvers next', alternatives: ['carvers next', 'Parvis next'], confidence: 0.8 })).toBe('Parvis next')
     expect(pickHeard({ transcript: 'Parvis next', confidence: 0.2 })).toBe(null)
     expect(pickHeard({ transcript: 'Parvis next', confidence: 0 })).toBe('Parvis next')

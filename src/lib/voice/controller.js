@@ -15,7 +15,7 @@ import { startAlign, autoAlign, saveAlign, setAlignCorners } from '../verify/ali
 import { turnCorners } from '../geometry/board.js'
 import { getVideo, torchState, switchTorch, focusState, focusCamera } from '../camera.js'
 import { focusOnBoard, focusTarget } from '../verify/focusing.js'
-import { sideWord } from './companion.js'
+import { sideWord, NAME } from './companion.js'
 import { personalityOn, onPlaced, headsUp, onSkipped, onUndone, onCheck, touch, spoke } from './personality.js'
 import { categoryOf } from '../plan/plan.js'
 
@@ -213,7 +213,7 @@ export function execute(cmd) {
       return `Okay, the ${sideWord(cmd.side)} first. ${describe(project.get(), project.get().current)}.`
     }
     case 'greet':
-      return p.current ? `Hi! We’re on ${describe(p, p.current)}. Say next when it’s placed.` : 'Hi! Everything’s placed. Say review and I’ll check it all.'
+      return p.current ? `Hi! We’re on ${describe(p, p.current)}. Say ${NAME}, next when it’s placed.` : `Hi! Everything’s placed. Say ${NAME}, review and I’ll check it all.`
     case 'thanks':
       return 'Anytime!'
     case 'repeat':
@@ -259,13 +259,21 @@ function accepted({ level, from }) {
 }
 
 /**
- * One recognised utterance from any source. Hands-free speech must name Parvis first
- * ("Parvis, next"); push-to-talk and typed commands don't. opts: { handsFree, level, from }.
+ * One recognised utterance from any source. Anything spoken (hands-free or holding the mic,
+ * here or on the phone) must start with "Parvis" ("Parvis, next"), so other people talking
+ * nearby are never taken as commands; tapped suggestions need no name.
+ * opts: { spoken, handsFree, level, from }.
  */
 export async function handleUtterance(text, heardMeta = null, opts = {}) {
-  if (opts.handsFree) {
-    const g = gate(text, { awakeUntil: voice.get().awakeUntil })
-    if (g.act === 'ignore') return setV({ busy: null, ignored: voice.get().ignored + 1 })
+  if (opts.spoken || opts.handsFree) {
+    const p = project.get()
+    const known = (t) => Boolean(p?.board) && parseCommand(t, p.board, p.plan, p.current).type !== 'unknown'
+    const g = gate(text, { awakeUntil: voice.get().awakeUntil, known })
+    if (g.act === 'ignore') {
+      // Holding the mic is on purpose: say why nothing happened. Hands-free stays quiet.
+      if (!opts.handsFree) return setV({ busy: null, heard: String(text ?? '').trim(), heardMeta, say: `Start with my name, like “${NAME}, next”. Without it I ignore what I hear, so other people’s voices don’t count.`, sayMeta: null, sources: [] })
+      return setV({ busy: null, ignored: voice.get().ignored + 1 })
+    }
     accepted(opts)
     if (g.act === 'wake') {
       setV({ busy: null, heard: 'Parvis', heardMeta, error: null })
@@ -330,7 +338,7 @@ export async function handleClip(blob, seconds, opts = {}) {
   try {
     const { text, meta } = await transcribe(blob, seconds, vocab(), { handsFree: Boolean(opts.handsFree) })
     if (!text) return setV({ busy: null })
-    await handleUtterance(text, meta, opts)
+    await handleUtterance(text, meta, { ...opts, spoken: true })
   } catch {
     setV(quiet ? { busy: null } : { busy: null, say: 'I didn’t hear that. Try again, or use the buttons.' })
   }
@@ -358,7 +366,7 @@ export async function pttDown() {
   } else if (canRecognize()) {
     browserRec?.stop()
     browserRec = listen({
-      onResult: ({ transcript, isFinal }) => (isFinal ? handleUtterance(transcript) : setV({ heard: transcript })),
+      onResult: ({ transcript, isFinal }) => (isFinal ? handleUtterance(transcript, null, { spoken: true, from: 'local' }) : setV({ heard: transcript })),
       onError: (error) => setV({ error }),
       onState: (st) => st === 'idle' && setV({ listening: false }),
     })
