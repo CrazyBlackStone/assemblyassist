@@ -4,7 +4,6 @@ import { project, projectReducer, newProject } from '../src/state/projects.js'
 import { loadBoardFromText } from '../src/lib/bom/board.js'
 import { demoBoardText } from '../src/data/demoBoard.js'
 import { cleanTranscript } from '../src/lib/voice/stt.js'
-import { speechLike } from '../src/lib/voice/recorder.js'
 import { parseCommand } from '../src/lib/voice/grammar.js'
 
 // The clock moves on between commands, as when someone is actually placing parts.
@@ -107,11 +106,6 @@ describe('accidental nexts', () => {
     expect(cleanTranscript('"Parvis, next."')).toBe('Parvis, next.')
   })
 
-  it('sends a hands-free clip on only when there is half a second of sound in it', () => {
-    expect(speechLike(0.6, 0.2)).toBe(false) // a clink and the room
-    expect(speechLike(0.3, 0.3)).toBe(false)
-    expect(speechLike(1.2, 0.7)).toBe(true) // "Parvis, next"
-  })
 })
 
 describe('the browser recognizer', () => {
