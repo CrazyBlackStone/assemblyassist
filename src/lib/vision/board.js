@@ -43,7 +43,7 @@ function otsu(values) {
   return ((threshold + 0.5) / 63) * max
 }
 
-function convexHull(pts) {
+export function convexHull(pts) {
   const p = [...pts].sort((a, b) => a.x - b.x || a.y - b.y)
   const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
   const lower = []
@@ -64,7 +64,7 @@ const triArea = (a, b, c) => Math.abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * 
 export const polyArea = (q) => Math.abs(q.reduce((s, p, i) => s + p.x * q[(i + 1) % q.length].y - q[(i + 1) % q.length].x * p.y, 0)) / 2
 
 /** Reduce a convex polygon to 4 corners, dropping the corner that loses the least area each time. */
-function toQuad(hull) {
+export function toQuad(hull) {
   const q = [...hull]
   while (q.length > 4) {
     let k = 0
