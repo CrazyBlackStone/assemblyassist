@@ -134,7 +134,14 @@ const pending = (status, ref) => !status[ref]
 export const currentSide = (p) => {
   if (p?.board && p.current) return sideOf(p.board, p.current)
   const sides = p?.plan?.sides ?? ['top']
-  return (Object.keys(p?.status ?? {}).length ? sides[sides.length - 1] : sides[0]) ?? 'top'
+  if (!p?.board || !p.plan) return sides[0] ?? 'top'
+  // Only sides that have parts count: a board with nothing on the back never turns over.
+  const seq = sequenceOf(p.plan)
+  const used = sides.filter((s) => seq.some((r) => sideOf(p.board, r) === s))
+  if (!Object.keys(p.status ?? {}).length) return used[0] ?? sides[0] ?? 'top'
+  // All done: the last side with placed parts, for the review.
+  const placed = sides.filter((s) => seq.some((r) => p.status[r] === STATUS.placed && sideOf(p.board, r) === s))
+  return placed.at(-1) ?? used.at(-1) ?? sides[0] ?? 'top'
 }
 export const calibrationFor = (p, side) => (p?.calibration?.a ? (side === 'top' ? p.calibration : null) : (p?.calibration?.[side] ?? null))
 
